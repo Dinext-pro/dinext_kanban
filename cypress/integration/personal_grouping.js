@@ -108,4 +108,24 @@ describe('Personal Kanban grouping', () => {
       expect([doc.modified, doc.custom_swimlane_field, doc.filters]).to.deep.equal(snapshot)
     })
   })
+
+  it('loads a moved card when the reordered lane is opened after reload', () => {
+    login('writer')
+    cy.visit('/app/task/view/kanban/' + encodeURIComponent(data.board))
+    cy.get(control).should('be.visible')
+    const board_name = data.board
+    const name = data.visible
+    cy.call(api + 'set_personal_grouping', { board_name, swimlane_field: 'priority' })
+    cy.call(api + 'move_card_to_cell', { board_name, name, from_lane: 'Low', to_lane: 'High' })
+      .its('message.priority').should('equal', 'High')
+    cy.reload()
+    cy.get(control).find('.dropdown-text').should('have.text', 'Priority')
+    cy.get('.swimlane-lane').first().should('have.attr', 'data-lane-key', 'High')
+    cy.get('.swimlane-lane[data-lane-key="High"] .swimlane-lane-sticky')
+      .first().focus().type('{enter}')
+    visibleCards()
+    cy.get(`.swimlane-lane[data-lane-key="High"] [data-card-name="${name}"]`).should('be.visible')
+    cy.call(api + 'move_card_to_cell', { board_name, name, from_lane: 'High', to_lane: 'Low' })
+    cy.call(api + 'set_personal_grouping', { board_name, swimlane_field: '' })
+  })
 })
