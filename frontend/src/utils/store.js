@@ -267,8 +267,14 @@ function isSwimlaneFieldReadOnly(state) {
   return Boolean(state.config?.swimlane_field_meta?.read_only)
 }
 
-function canChangeLaneClient(state, _cardName) {
+function canChangeLaneClient(state, cardName) {
   if (!swimlanesActive(state)) {
+    return false
+  }
+  // A DocType grant cannot override a read-only card. A writable card
+  // still has a same_column result when only lane changes are allowed.
+  const options = state.moveOptionsByCard[cardName]
+  if (options && Object.values(options.destinations).every(({ reason }) => reason === 'no_permission')) {
     return false
   }
   if (state.config?.swimlane_mode === 'deadlines') {

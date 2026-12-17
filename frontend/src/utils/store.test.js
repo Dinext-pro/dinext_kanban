@@ -1837,6 +1837,30 @@ describe('move options loading', () => {
     expect(store.getters.canDragCard('TASK-1')).toBe(true)
   })
 
+  test('a document-level write denial also prevents lane dragging', () => {
+    const store = createStore()
+    frappe.model.can_write.mockReturnValue(true)
+    store.commit('SET_KANBAN_CONFIG', {
+      ...store.state.config,
+      swimlane_mode: 'field',
+      swimlane_field: 'priority',
+      swimlane_field_meta: { fieldname: 'priority', read_only: 0 },
+    })
+    store.commit('SET_MOVE_OPTIONS_BATCH', {
+      generation: store.state.moveOptionsGeneration,
+      options: {
+        'TASK-1': {
+          can_drag: false,
+          destinations: {
+            Open: { allowed: false, reason: 'no_permission' },
+            Done: { allowed: false, reason: 'no_permission' },
+          },
+        },
+      },
+    })
+    expect(store.getters.canDragCard('TASK-1')).toBe(false)
+  })
+
   test('isCellDropAllowed permits same-column lane change when writable', () => {
     const store = createStore()
     frappe.model.can_write.mockReturnValue(true)
