@@ -38,12 +38,11 @@ describe('Kanban move permissions', () => {
     openBoard('writer')
     cy.intercept('POST', '**/api/method/dinext_kanban.api.move_card*').as('move')
     card().find('.compact-move-menu button').click()
-    cy.get('.move-card-menu:visible button').should('have.length', 1).and('contain.text', 'Working')
-    cy.screenshot('kanban-writer', { capture: 'viewport' })
-    cy.get('.move-card-menu:visible button').click()
+    cy.get('.move-card-menu:visible button').should('have.length', 1).and('contain.text', 'Working').click()
     cy.wait('@move').its('response.statusCode').should('eq', 200)
     cy.reload()
     card().should('be.visible')
+    cy.screenshot('kanban-writer', { capture: 'viewport' })
     cy.call('dinext_kanban.api.move_card', {
       board_name: data.board, name: data.visible, value: 'Completed',
     }, 417)
@@ -57,14 +56,18 @@ describe('Kanban move permissions', () => {
     cy.call(options, { board_name: data.board, names: [data.visible, data.hidden] })
       .then(({ message }) => expect(Object.keys(message)).to.deep.equal([data.visible]))
     cy.call('frappe.client.get', { doctype: 'Task', name: data.hidden }, 403)
-    cy.intercept('**/api/method/frappe.desk.form.load.getdoc*').as('load')
+    cy.intercept({
+      pathname: '/api/method/frappe.desk.form.load.getdoc',
+      query: { doctype: 'Task', name: data.hidden },
+    }).as('load')
     cy.visit('/app/task/' + data.hidden)
     cy.wait('@load').its('response.statusCode').should('eq', 403)
     cy.get('.form-layout:visible').should('not.exist')
   })
 
   it('does not disclose a private board even for a writable card', () => {
-    openBoard('writer')
+    cy.login(data.writer, data.password)
+    cy.visit('/app')
     cy.call('frappe.desk.doctype.kanban_board.kanban_board.get_kanban_boards', { doctype: 'Task' })
       .then(({ message }) => {
         const names = message.map((board) => board.name)

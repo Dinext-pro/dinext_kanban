@@ -2,6 +2,7 @@ module.exports = {
   video: false,
   defaultCommandTimeout: 30000,
   pageLoadTimeout: 120000,
+  requestTimeout: 60000,
   responseTimeout: 90000,
   includeShadowDom: true,
   viewportWidth: 1440,
@@ -13,7 +14,8 @@ module.exports = {
       on('task', {
         kanbanFixture() {
           const path = process.env.KANBAN_TEST_FIXTURE
-          return path ? JSON.parse(require('node:fs').readFileSync(path, 'utf8')) : null
+          if (!path) throw new Error('Provide the synthetic KANBAN_TEST_FIXTURE file')
+          return JSON.parse(require('node:fs').readFileSync(path, 'utf8'))
         },
       })
     },

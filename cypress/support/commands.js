@@ -33,27 +33,10 @@ Cypress.Commands.add('call', (method, args = {}, status = 200) => {
 
 export function useKanbanFixture() {
   const data = {}
-  const admin = () => {
-    cy.login('Administrator', Cypress.env('adminPassword'))
-    cy.visit('/app')
-  }
   before(() => {
-    cy.task('kanbanFixture', null, { log: false }).then((local) => {
-      if (local) {
-        Object.assign(data, local)
-      } else {
-        admin()
-        cy.call('dinext_kanban.tests.ui_test_helpers.seed').then(({ message }) => {
-          Object.assign(data, message)
-        })
-      }
+    cy.task('kanbanFixture', null, { log: false }).then((fixture) => {
+      Object.assign(data, fixture)
     })
-  })
-  after(() => {
-    if (data.key) {
-      admin()
-      cy.call('dinext_kanban.tests.ui_test_helpers.cleanup', { key: data.key })
-    }
   })
   return data
 }

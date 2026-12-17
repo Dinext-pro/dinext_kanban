@@ -69,6 +69,8 @@ jobs:
           cd "$RUNNER_TEMP/dinext-test-bench"
           yarn --cwd apps/dinext_kanban/frontend test:run
           bench --site ci.test set-config host_name http://localhost:8000
+          export KANBAN_TEST_FIXTURE="$RUNNER_TEMP/kanban-fixture.json"
+          bench --site ci.test execute dinext_kanban.tests.ui_test_helpers.seed
           bench --site ci.test serve --port 8000 --noreload > "$RUNNER_TEMP/kanban-web.log" 2>&1 &
           server=$!
           trap 'kill "$server" || true' EXIT
