@@ -1,6 +1,6 @@
-name: Kanban acceptance
+name: Dinext acceptance
 on:
-  pull_request:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -64,7 +64,6 @@ jobs:
         env:
           DEV_SERVER: '1'
           FRAPPE_SITE: ci.test
-          CYPRESS_adminPassword: ci-admin
         run: |
           cd "$RUNNER_TEMP/dinext-test-bench"
           yarn --cwd apps/dinext_kanban/frontend test:run
