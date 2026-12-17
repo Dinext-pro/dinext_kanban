@@ -464,13 +464,22 @@ def set_swimlane_field(board_name, swimlane_field=None):
 	return {"custom_swimlane_field": board.custom_swimlane_field or ""}
 
 
+def _set_swimlane_board(doctype, board_name):
+	if not board_name:
+		return
+	board = frappe.get_cached_doc("Kanban Board", board_name)
+	board.check_permission("read")
+	if board.reference_doctype != doctype:
+		raise frappe.PermissionError
+	frappe.flags.dinext_kanban_board_name = board.name
+
+
 @frappe.whitelist()
 @frappe.read_only()
 def get_swimlane_lanes(doctype, swimlane_field, filters=None, or_filters=None, board_name=None):
 	from dinext_kanban.swimlane import get_swimlane_lanes as _get_lanes
 
-	if board_name:
-		frappe.flags.dinext_kanban_board_name = board_name
+	_set_swimlane_board(doctype, board_name)
 	return _get_lanes(doctype, swimlane_field, filters=filters, or_filters=or_filters)
 
 
@@ -489,8 +498,7 @@ def get_cell_totals(
 ):
 	from dinext_kanban.swimlane import get_cell_totals as _get_cell_totals
 
-	if board_name:
-		frappe.flags.dinext_kanban_board_name = board_name
+	_set_swimlane_board(doctype, board_name)
 	return _get_cell_totals(
 		doctype,
 		status_field,
@@ -522,8 +530,7 @@ def get_swimlane_column_page(
 ):
 	from dinext_kanban.swimlane import get_swimlane_column_page as _get_page
 
-	if board_name:
-		frappe.flags.dinext_kanban_board_name = board_name
+	_set_swimlane_board(doctype, board_name)
 	return _get_page(
 		doctype,
 		status_field,
@@ -558,8 +565,7 @@ def get_swimlane_lane_page(
 ):
 	from dinext_kanban.swimlane import get_swimlane_lane_page as _get_page
 
-	if board_name:
-		frappe.flags.dinext_kanban_board_name = board_name
+	_set_swimlane_board(doctype, board_name)
 	return _get_page(
 		doctype,
 		status_field,

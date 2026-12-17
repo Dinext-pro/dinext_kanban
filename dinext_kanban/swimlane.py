@@ -44,7 +44,7 @@ def resolve_swimlane_mode(swimlane_field, meta=None):
 
 
 def get_swimlane_field_options(
-	doctype, board_name=None, include_deadlines=None, column_field=None
+	doctype, board_name=None, include_deadlines=None, column_field=None, *, board=None
 ):
 	"""Options for Kanban Board.custom_swimlane_field.
 
@@ -65,8 +65,10 @@ def get_swimlane_field_options(
 	exclude_column = (column_field or "").strip()
 	meta = frappe.get_meta(doctype)
 	permitted = set(meta.get_permitted_fieldnames(with_virtual_fields=False))
-	if board_name and (include_deadlines is None or not exclude_column):
+	# The unsaved board form supplies both values, including an empty column.
+	if board_name and (include_deadlines is None or column_field is None):
 		board = frappe.get_doc("Kanban Board", board_name)
+	if board is not None:
 		board.check_permission("read")
 		if board.reference_doctype != doctype:
 			raise frappe.PermissionError
@@ -128,10 +130,7 @@ def _grouping_key(board):
 
 def personal_grouping(board):
 	"""Resolve both stored preferences and board defaults against current access."""
-	board.check_permission("read")
-	options = get_swimlane_field_options(
-		board.reference_doctype, board_name=board.name,
-	)
+	options = get_swimlane_field_options(board.reference_doctype, board=board)
 	allowed = {row["value"] for row in options}
 	settings = frappe.parse_json(get_user_settings("Kanban Board"))
 	saved = settings.get(_grouping_key(board)) if isinstance(settings, dict) else None

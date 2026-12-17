@@ -94,6 +94,24 @@ class TestPersonalGrouping(FrappeTestCase):
 			with self.assertRaises(frappe.PermissionError):
 				api.get_swimlane_field_options("Task", board_name=d.private)
 
+	def test_lane_queries_check_board_access_before_loading_rows_or_totals(self):
+		d = self.data
+		with self.set_user(d.reader):
+			for method, args in (
+				(api.get_swimlane_lanes, ("Task", "priority")),
+				(api.get_cell_totals, ("Task", "status", ["Open"], "priority", ["Low"])),
+				(api.get_swimlane_column_page, ("Task", "status", "Open", "priority", "Low")),
+				(api.get_swimlane_lane_page, ("Task", "status", "priority", "Low")),
+			):
+				with self.subTest(method=method.__name__), self.assertRaises(frappe.PermissionError):
+					method(*args, board_name=d.private, filters=[["Task", "name", "=", d.visible]])
+
+	def test_new_board_form_uses_explicit_options_before_it_has_a_name(self):
+		options = api.get_swimlane_field_options(
+			"Task", board_name="new-kanban-board", column_field="", include_deadlines=False
+		)
+		self.assertIn("priority", {row["value"] for row in options})
+
 	def test_only_authorized_moves_follow_the_personal_field(self):
 		d = self.data
 		before = frappe.db.get_value("Task", d.visible, "priority")
