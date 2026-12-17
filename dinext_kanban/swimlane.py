@@ -6,6 +6,7 @@ import json
 
 import frappe
 from frappe import _
+from frappe.model.utils.user_settings import get_user_settings, update_user_settings
 from frappe.utils import cint
 
 SWIMLANE_ASSIGN = "__assign"
@@ -30,6 +31,8 @@ def resolve_swimlane_mode(swimlane_field, meta=None):
 	df = meta.get_field(fieldname)
 	if not df:
 		frappe.throw(_("Invalid swimlane field: {0}").format(fieldname))
+	if df.hidden or fieldname not in meta.get_permitted_fieldnames(with_virtual_fields=False):
+		frappe.throw(_("Invalid swimlane field: {0}").format(fieldname), frappe.PermissionError)
 	fieldtype = (df.fieldtype or "").replace(" ", "")
 	if fieldtype == "TableMultiSelect":
 		return "multi"
@@ -60,33 +63,30 @@ def get_swimlane_field_options(
 		frappe.throw(_("You cannot read this document type."), frappe.PermissionError)
 
 	exclude_column = (column_field or "").strip()
+	meta = frappe.get_meta(doctype)
+	permitted = set(meta.get_permitted_fieldnames(with_virtual_fields=False))
 	if board_name and (include_deadlines is None or not exclude_column):
-		board_vals = frappe.db.get_value(
-			"Kanban Board",
-			board_name,
-			["custom_deadline_field", "field_name"],
-			as_dict=True,
-		) or {}
+		board = frappe.get_doc("Kanban Board", board_name)
+		board.check_permission("read")
+		if board.reference_doctype != doctype:
+			raise frappe.PermissionError
 		if include_deadlines is None:
-			include_deadlines = bool(
-				str(board_vals.get("custom_deadline_field") or "").strip()
-			)
+			include_deadlines = board.get("custom_deadline_field") in permitted
 		if not exclude_column:
-			exclude_column = str(board_vals.get("field_name") or "").strip()
+			exclude_column = board.field_name
 
 	if include_deadlines is None:
 		include_deadlines = False
 	elif not isinstance(include_deadlines, bool):
 		include_deadlines = bool(cint(include_deadlines))
 
-	meta = frappe.get_meta(doctype)
 	options = [
 		{"value": SWIMLANE_ASSIGN, "label": _("Assigned To")},
 	]
 	if include_deadlines:
 		options.append({"value": SWIMLANE_DEADLINES, "label": _("Deadlines")})
 	for df in meta.fields:
-		if not df.fieldname:
+		if df.hidden or df.fieldname not in permitted:
 			continue
 		if df.fieldname == exclude_column:
 			continue
@@ -120,6 +120,42 @@ def normalize_swimlane_field(
 	if value not in allowed:
 		frappe.throw(_("Invalid swimlane field: {0}").format(value))
 	return value
+
+
+def _grouping_key(board):
+	return f"dinext_grouping:{board.name}"
+
+
+def personal_grouping(board):
+	"""Resolve both stored preferences and board defaults against current access."""
+	board.check_permission("read")
+	options = get_swimlane_field_options(
+		board.reference_doctype, board_name=board.name,
+	)
+	allowed = {row["value"] for row in options}
+	settings = frappe.parse_json(get_user_settings("Kanban Board"))
+	saved = settings.get(_grouping_key(board)) if isinstance(settings, dict) else None
+	if saved != "" and (not isinstance(saved, str) or saved not in allowed):
+		default = board.get("custom_swimlane_field")
+		saved = default if default in allowed else ""
+	return {"field": saved, "options": options}
+
+
+def save_personal_grouping(board, field):
+	board.check_permission("read")
+	if not frappe.has_permission(board.reference_doctype, "read"):
+		frappe.throw(_("You cannot read this document type."), frappe.PermissionError)
+	value = normalize_swimlane_field(board.reference_doctype, field, board_name=board.name)
+	# Frappe normally flushes settings later. A Kanban Board save can evict
+	# that cache first. Persist this user's one row, never flush other users.
+	update_user_settings("Kanban Board", {_grouping_key(board): value})
+	data = get_user_settings("Kanban Board")
+	upsert = frappe.db.get_on_duplicate_update(["user", "doctype"])
+	frappe.db.sql(
+		f"INSERT INTO `__UserSettings` (`user`, `doctype`, `data`) VALUES (%s, %s, %s) {upsert} `data`=%s",
+		(frappe.session.user, "Kanban Board", data, data),
+	)
+	return {"field": value}
 
 
 def _parse_filters(filters):

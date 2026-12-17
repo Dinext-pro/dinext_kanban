@@ -432,6 +432,21 @@ def get_swimlane_field_options(
 	)
 
 
+@frappe.whitelist()
+@frappe.read_only()
+def get_personal_grouping(board_name: str):
+	from dinext_kanban.swimlane import personal_grouping
+
+	return personal_grouping(frappe.get_doc("Kanban Board", board_name))
+
+
+@frappe.whitelist(methods=["POST"])
+def set_personal_grouping(board_name: str, swimlane_field: str):
+	from dinext_kanban.swimlane import save_personal_grouping
+
+	return save_personal_grouping(frappe.get_doc("Kanban Board", board_name), swimlane_field)
+
+
 @frappe.whitelist(methods=["POST"])
 def set_swimlane_field(board_name, swimlane_field=None):
 	"""Persist Kanban Board.custom_swimlane_field after validating options."""
@@ -786,11 +801,11 @@ def move_card_to_cell(
 	workflow_action=None,
 ):
 	"""Move card across status column and/or swimlane membership."""
-	from dinext_kanban.swimlane import apply_lane_membership, resolve_swimlane_mode
+	from dinext_kanban.swimlane import apply_lane_membership, personal_grouping, resolve_swimlane_mode
 
 	context = BoardContext(board_name)
 	board = frappe.get_doc("Kanban Board", board_name)
-	swimlane_field = (board.get("custom_swimlane_field") or "").strip()
+	swimlane_field = personal_grouping(board)["field"]
 	doc = frappe.get_doc(context.ref_doctype, name)
 	doc.check_permission("write")
 
@@ -802,11 +817,13 @@ def move_card_to_cell(
 
 	column_changed = to_column is not None and doc.get(context.field_name) != to_column
 	lane_changed = (
-		swimlane_field
-		and from_lane is not None
+		from_lane is not None
 		and to_lane is not None
 		and str(from_lane or "") != str(to_lane or "")
 	)
+
+	if lane_changed and not swimlane_field:
+		frappe.throw(_("The grouping has changed. Refresh the board and try again."))
 
 	if column_changed:
 		move_mode = assert_move_allowed(doc, context, to_column, workflow_action)
