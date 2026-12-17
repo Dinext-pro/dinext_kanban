@@ -278,3 +278,4 @@ override_whitelisted_methods = {
 # 	"Logging DocType Name": 30  # days to retain logs
 # }
 
+dinext_dashboard_providers = ["dinext_kanban.dashboard.provide"]
