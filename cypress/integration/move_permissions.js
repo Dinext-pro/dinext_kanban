@@ -40,6 +40,9 @@ describe('Kanban move permissions', () => {
     card().find('.compact-move-menu button').click()
     cy.get('.move-card-menu:visible button').should('have.length', 1).and('contain.text', 'Working').click()
     cy.wait('@move').its('response.statusCode').should('eq', 200)
+    cy.window().its('__dinextKanbanStore.state.columnTotals').should('deep.equal', {
+      Open: 0, Working: 1,
+    })
     cy.reload()
     card().should('be.visible')
     cy.screenshot('kanban-writer', { capture: 'viewport' })

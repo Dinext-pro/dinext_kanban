@@ -33,7 +33,7 @@ def seed():
 
 def seed_paging(project, data):
 	"""A flat board with enough permitted cards for two real scroll pages."""
-	prefix = data["prefix"] + " paging"
+	prefix = "Paging " + data["prefix"]
 	board = frappe.get_doc({
 		"doctype": "Kanban Board",
 		"kanban_board_name": prefix,
