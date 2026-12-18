@@ -739,6 +739,50 @@ function createFilterSection() {
   }
 }
 
+test('moves grouping after the observer notification and cancels a queued move on removal', () => {
+  let resize
+  const disconnect = vi.fn()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback) { resize = callback }
+    observe() {}
+    disconnect() { disconnect() }
+  })
+  let frame
+  const requestFrame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+    frame = callback
+    return 1
+  })
+  const cancelFrame = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+  try {
+    const frappeApi = { provide: vi.fn(), views: { KanbanView: NativeKanbanView } }
+    new Function('window', 'frappe', '__', bridgeSource)(window, frappeApi, globalThis.__)
+    const view = new frappeApi.views.KanbanView()
+    view.$filter_section = createFilterSection()
+    const host = view.$filter_section[0].parentElement
+    const actions = document.createElement('div')
+    document.body.append(actions)
+    view.page = { page_actions: [actions] }
+    view.setup_groupby_control()
+    const control = view.$groupby_control
+
+    host.style.display = 'none'
+    resize()
+    resize()
+    expect(control.parentElement).toBe(host)
+    expect(requestFrame).toHaveBeenCalledTimes(1)
+    frame()
+    expect(control.parentElement).toBe(actions)
+
+    resize()
+    view.remove_groupby_control()
+    expect(cancelFrame).toHaveBeenCalledWith(1)
+    expect(disconnect).toHaveBeenCalledOnce()
+    expect(control.isConnected).toBe(false)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 test('inserts Minimize checkbox before the Filter control on beta render', async () => {
   const setMinimize = vi.fn()
   window.setDinextKanbanMinimizeCards = setMinimize

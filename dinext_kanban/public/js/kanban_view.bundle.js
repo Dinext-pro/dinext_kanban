@@ -501,7 +501,14 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
         if (filterHost && typeof window.ResizeObserver === "function" && this._groupbyHost !== filterHost) {
             this._groupbyObserver?.disconnect();
             this._groupbyHost = filterHost;
-            this._groupbyObserver = new window.ResizeObserver(() => this.placeGroupByControl());
+            this._groupbyObserver = new window.ResizeObserver(() => {
+                if (this._groupbyFrame != null) return;
+                // Moving the control can resize its host. Wait until observation has finished.
+                this._groupbyFrame = window.requestAnimationFrame(() => {
+                    this._groupbyFrame = null;
+                    this.placeGroupByControl();
+                });
+            });
             this._groupbyObserver.observe(filterHost);
         }
         this.updateGroupByButtonLabel();
@@ -577,6 +584,10 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
 
     remove_groupby_control() {
         this._groupbyObserver?.disconnect();
+        if (this._groupbyFrame != null) {
+            window.cancelAnimationFrame(this._groupbyFrame);
+            this._groupbyFrame = null;
+        }
         this._groupbyObserver = null;
         this._groupbyHost = null;
         const control = this.$groupby_control
