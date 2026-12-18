@@ -89,6 +89,60 @@ beforeEach(() => {
   })
 })
 
+describe('paged Desk board', () => {
+  test('keeps the total from the summary and continues from the returned position', async () => {
+    const store = createStore()
+    const cursor = ['2026-01-01 00:00:00', 'first']
+    frappe.call.mockImplementation(async ({ method, args }) => {
+      if (method.endsWith('get_board_summary')) return { message: { column_totals: { Open: 2, Done: 0 } } }
+      if (method.endsWith('get_column_page')) {
+        const first = args.cursor === 'first'
+        return { message: {
+          keys: ['name', 'subject', 'status'],
+          values: [[first ? 'first' : 'second', 'Card', 'Open']],
+          next_cursor: first ? cursor : null,
+        } }
+      }
+      return { message: {} }
+    })
+    await store.dispatch('hydrateFromList', { board: boardDocument, deskPaging: true })
+    expect(collectCardNames(store)).toEqual(['first'])
+    expect(store.state.columnTotals.Open).toBe(2)
+    expect(store.state.columnPagination.Open.hasMore).toBe(true)
+    await store.dispatch('loadColumnPage', { columnIndex: 0 })
+    expect(collectCardNames(store)).toEqual(['first', 'second'])
+    expect(store.state.columnPagination.Open.hasMore).toBe(false)
+    const calls = frappe.call.mock.calls.map(([request]) => request)
+    expect(calls.filter(({ method }) => method.endsWith('get_column_page')).map(({ args }) => (
+      [args.column, args.page_length, args.cursor]
+    ))).toEqual([['Open', 15, 'first'], ['Open', 30, cursor]])
+    expect(calls.filter(({ method }) => method.endsWith('get_board_summary'))).toHaveLength(1)
+    expect(calls.some(({ method }) => method.endsWith('get_board_document_names'))).toBe(false)
+  })
+
+  test('discards a summary for an earlier filter', async () => {
+    const store = createStore()
+    const older = deferred()
+    frappe.call.mockImplementation(async ({ method, args }) => {
+      if (method.endsWith('get_board_summary')) {
+        return args.filters[0][2] === 'Low'
+          ? older.promise
+          : { message: { column_totals: { Open: 0, Done: 0 } } }
+      }
+      return { message: {} }
+    })
+    const first = store.dispatch('hydrateFromList', {
+      board: boardDocument, deskPaging: true, args: { filters: [['priority', '=', 'Low']] },
+    })
+    await store.dispatch('refreshBoard', { args: { filters: [['priority', '=', 'High']] } })
+    older.resolve({ message: { column_totals: { Open: 42, Done: 0 } } })
+    await first
+    expect(store.state.columnTotals).toEqual({ Open: 0, Done: 0 })
+    expect(collectCardNames(store)).toEqual([])
+    expect(frappe.call.mock.calls.some(([{ method }]) => method.endsWith('get_column_page'))).toBe(false)
+  })
+})
+
 describe('board loading', () => {
   test('hydrates the initial page already loaded by Frappe', async () => {
     const store = createStore()

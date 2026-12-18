@@ -1405,10 +1405,27 @@ watch(
   },
 )
 
-function openListForColumn() {
+async function openListForColumn() {
   const hideChildren = !store.state.show_child_tasks && store.state.config?.parent_field
+  const list = globalThis.cur_list
+  let hiddenChildNames = hideChildren ? store.state.hiddenBoardChildNames : []
+  if (hideChildren && store.state.deskPaging) {
+    const { boardGeneration, columnRequestGeneration } = store.state
+    try {
+      const { message } = await frappe.call({
+        method: 'dinext_kanban.api.get_hidden_children_for_column_list',
+        args: { board_name: props.config.board_name, ...store.state.deskArgs },
+      })
+      hiddenChildNames = message || []
+    } catch {
+      return
+    }
+    if (boardGeneration !== store.state.boardGeneration
+      || columnRequestGeneration !== store.state.columnRequestGeneration
+      || list !== globalThis.cur_list) return
+  }
   openColumnListView(props.config, props.column, globalThis.cur_list, {
-    hiddenChildNames: hideChildren ? store.state.hiddenBoardChildNames : [],
+    hiddenChildNames,
   })
 }
 

@@ -24,7 +24,33 @@ def seed():
 	data = make_records(project.name)
 	for key in ("reader", "writer"):
 		frappe.share.add_docshare("Project", project.name, user=data[key], notify=0)
+	seed_paging(project.name, data)
 	path = Path(os.environ["KANBAN_TEST_FIXTURE"])
 	with path.open("x", encoding="utf-8") as fixture:
 		path.chmod(0o600)
 		json.dump(data, fixture)
+
+
+def seed_paging(project, data):
+	"""A flat board with enough permitted cards for two real scroll pages."""
+	prefix = data["prefix"] + " paging"
+	board = frappe.get_doc({
+		"doctype": "Kanban Board",
+		"kanban_board_name": prefix,
+		"reference_doctype": "Task",
+		"field_name": "status",
+		"columns": [{"column_name": "Open"}],
+		"filters": json.dumps([["Task", "project", "=", project], ["Task", "subject", "like", prefix + "%"]]),
+		"fields": '["subject"]',
+	}).insert().name
+	tasks = [
+		frappe.get_doc({
+			"doctype": "Task", "subject": f"{prefix} {index:02d}", "project": project, "status": "Open",
+		}).insert().name
+		for index in range(36)
+	]
+	for key in ("reader", "writer"):
+		frappe.share.add_docshare("Kanban Board", board, user=data[key], notify=0)
+		for name in tasks:
+			frappe.share.add_docshare("Task", name, user=data[key], write=int(key == "writer"), notify=0)
+	data.update(paged=board, paged_tasks=tasks)

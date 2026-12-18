@@ -890,6 +890,13 @@ test('inserts Show child tasks between Minimize and Group By for tree doctypes',
   view.board.reference_doctype = 'Task'
   view.board.custom_swimlane_field = ''
   view.$filter_section = createFilterSection()
+  const toolbar = document.createElement('div')
+  toolbar.className = 'page-actions'
+  const standardActions = document.createElement('div')
+  standardActions.className = 'standard-actions'
+  toolbar.append(view.$filter_section[0].parentNode, standardActions)
+  document.body.append(toolbar)
+  view.page = { page_actions: [toolbar] }
 
   view.render()
   await vi.waitFor(() => {

@@ -419,68 +419,24 @@ def get_cell_totals(
 	hide_board_children=None,
 ):
 	"""Return {laneKey: {columnName: count}} with multi-value membership."""
-	from dinext_kanban.board_children import (
-		coerce_bool,
-		filter_names_excluding_on_board_children,
-		tree_parent_field,
-	)
-	from dinext_kanban.api import get_board_document_names
+	from dinext_kanban.board_query import BoardQuery, lane_key
 
-	filters = _parse_filters(filters)
-	or_filters = _parse_or_filters(or_filters)
 	columns = frappe.parse_json(columns) if isinstance(columns, str) else columns
 	lane_keys = frappe.parse_json(lane_keys) if isinstance(lane_keys, str) else lane_keys
 	if not isinstance(columns, list) or not isinstance(lane_keys, list):
 		frappe.throw(_("columns and lane_keys must be lists."))
 
-	if not frappe.has_permission(doctype, "read"):
-		frappe.throw(_("You cannot read this document type."), frappe.PermissionError)
-
-	meta = frappe.get_meta(doctype)
-	mode = resolve_swimlane_mode(swimlane_field, meta)
-	result = {str(lane): {col: 0 for col in columns} for lane in lane_keys}
-
-	if mode == "off":
-		return result
-
-	hide_children = coerce_bool(hide_board_children)
-	parent_field = tree_parent_field(doctype) if hide_children else None
-	board_name_set = None
-	if hide_children and parent_field:
-		board_names = get_board_document_names(
-			doctype,
-			filters=filters,
-			field_name=status_field,
-			column_values=columns,
-			or_filters=or_filters,
-		)
-		board_name_set = {str(name) for name in board_names}
-
-	for lane_key in lane_keys:
-		lane_key = "" if lane_key in (None, "") else str(lane_key)
-		for column in columns:
-			names = _cell_doc_names(
-				doctype=doctype,
-				meta=meta,
-				mode=mode,
-				swimlane_field=swimlane_field,
-				lane_key=lane_key,
-				status_field=status_field,
-				status_value=column,
-				filters=filters,
-				or_filters=or_filters,
-			)
-			if board_name_set is not None:
-				names = filter_names_excluding_on_board_children(
-					doctype,
-					names,
-					parent_field,
-					board_name_set,
-				)
-			result[lane_key][column] = len(names)
-
-	return result
-
+	board_name = frappe.flags.get("dinext_kanban_board_name")
+	board = frappe.get_cached_doc("Kanban Board", board_name) if board_name else None
+	query = BoardQuery(
+		doctype, status_field, columns, filters, or_filters,
+		grouping=swimlane_field, hide_children=hide_board_children, board=board,
+	)
+	_, cells, _ = query.totals()
+	return {
+		lane_key(key): {column: cells.get(lane_key(key), {}).get(column, 0) for column in columns}
+		for key in lane_keys
+	}
 
 def _cell_doc_names(
 	*,
@@ -789,6 +745,47 @@ def _page_rows_as_keys_values(paged, fields):
 			if user:
 				add_user_info(user, user_info)
 	return {"keys": keys, "values": values, "user_info": user_info}
+
+
+def page_for_desk(
+	doctype, status_field, *, fields=None, filters=None, or_filters=None, columns=None,
+	grouping="", column=None, lane=None, hide_board_children=None, page_length=20, cursor="first",
+):
+	"""Load a cursor page for Desk using the same board scope as its summary."""
+	from dinext_kanban.board_query import BoardQuery, active_columns
+
+	board_name = frappe.flags.get("dinext_kanban_board_name")
+	board = frappe.get_cached_doc("Kanban Board", board_name) if board_name else None
+	columns = frappe.parse_json(columns) if isinstance(columns, str) else columns
+	if board:
+		board.check_permission("read")
+		if board.reference_doctype != doctype or board.field_name != status_field:
+			frappe.throw(_("Invalid Kanban status field."))
+		columns = active_columns(board)
+		grouping = personal_grouping(board)["field"]
+	query = BoardQuery(
+		doctype, status_field, columns, filters, or_filters,
+		grouping=grouping, hide_children=hide_board_children, board=board,
+	)
+	fields = frappe.parse_json(fields) if isinstance(fields, str) else (fields or ["name"])
+	fields = _ensure_card_fetch_fields(
+		fields, doctype=doctype, status_field=status_field,
+		deadline_field=query.deadlines["deadline_field"],
+	)
+	# A saved grouping can change between a summary and a page request.
+	# Return an empty page for that stale shape.
+	if (lane is None) != (query.mode == "off"):
+		return {**_empty_page(fields), "next_cursor": None}
+	rows, next_cursor = query.page(
+		fields, column=column, lane=lane, page_length=min(cint(page_length) or 20, 100), cursor=cursor,
+	)
+	deadline_field = query.deadlines["deadline_field"]
+	if deadline_field and rows:
+		classify = query.deadline_bucket(rows)
+		for row in rows:
+			row["_deadline_bucket"] = classify(row)
+		fields = [*fields, "_deadline_bucket"]
+	return {**_page_rows_as_keys_values(rows, fields), "next_cursor": next_cursor}
 
 
 def get_swimlane_column_page(

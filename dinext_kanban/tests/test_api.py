@@ -655,9 +655,8 @@ class TestGetChildCounts(FrappeTestCase):
     def test_counts_direct_children_for_tree_doctype(self):
         meta = SimpleNamespace(is_tree=1, nsm_parent_field="parent_task")
         rows = [
-            {"parent_task": "PARENT-A"},
-            {"parent_task": "PARENT-A"},
-            {"parent_task": "PARENT-B"},
+            {"parent_task": "PARENT-A", "total": 2},
+            {"parent_task": "PARENT-B", "total": 1},
         ]
         with (
             patch("dinext_kanban.api.frappe.get_meta", return_value=meta),
@@ -672,7 +671,8 @@ class TestGetChildCounts(FrappeTestCase):
         get_list.assert_called_once_with(
             "Task",
             filters={"parent_task": ("in", ["PARENT-A", "PARENT-B", "PARENT-C"])},
-            fields=["parent_task"],
+            fields=["parent_task", "count(distinct `tabTask`.name) as total"],
+            group_by="parent_task",
             limit_page_length=0,
             ignore_permissions=False,
         )

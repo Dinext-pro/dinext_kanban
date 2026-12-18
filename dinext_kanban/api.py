@@ -230,6 +230,8 @@ def get_attachment_counts(doctype, names):
 @frappe.read_only()
 def get_child_counts(doctype, names):
 	"""Return direct child counts for tree DocTypes, keyed by parent name."""
+	from dinext_kanban.board_query import batches
+
 	names = frappe.parse_json(names) if isinstance(names, str) else names
 	if not names:
 		return {}
@@ -257,18 +259,19 @@ def get_child_counts(doctype, names):
 		frappe.throw(_("You cannot read this document type."), frappe.PermissionError)
 
 	counts = {name: 0 for name in unique_names}
-	# Permission-aware; limit_page_length=0 avoids get_list default of 20.
-	rows = frappe.get_list(
-		doctype,
-		filters={parent_field: ("in", unique_names)},
-		fields=[parent_field],
-		limit_page_length=0,
-		ignore_permissions=False,
-	)
-	for row in rows:
-		parent_name = row.get(parent_field)
-		if parent_name in counts:
-			counts[parent_name] += 1
+	for batch in batches(unique_names):
+		rows = frappe.get_list(
+			doctype,
+			filters={parent_field: ("in", batch)},
+			fields=[parent_field, f"count(distinct `tab{doctype}`.name) as total"],
+			group_by=parent_field,
+			limit_page_length=0,
+			ignore_permissions=False,
+		)
+		for row in rows:
+			parent_name = row.get(parent_field)
+			if parent_name in counts:
+				counts[parent_name] = int(row["total"])
 	return counts
 
 
@@ -440,6 +443,30 @@ def get_personal_grouping(board_name: str):
 	return personal_grouping(frappe.get_doc("Kanban Board", board_name))
 
 
+@frappe.whitelist()
+@frappe.read_only()
+def get_board_summary(board_name: str, filters=None, or_filters=None, hide_board_children=None):
+	"""Counts for the current user's filtered board, independently of card pages."""
+	from dinext_kanban.board_query import BoardQuery, active_columns
+	from dinext_kanban.swimlane import personal_grouping
+
+	board = frappe.get_cached_doc("Kanban Board", board_name)
+	board.check_permission("read")
+	grouping = personal_grouping(board)["field"]
+	query = BoardQuery(
+		board.reference_doctype, board.field_name, active_columns(board), filters, or_filters,
+		grouping=grouping, hide_children=hide_board_children, board=board,
+	)
+	columns, cells, keys = query.totals()
+	lanes = query.lanes(keys)
+	return {
+		"column_totals": columns,
+		"lanes": lanes,
+		"lane_totals": {lane["key"]: sum(cells.get(lane["key"], {}).values()) for lane in lanes},
+		"cell_totals": {lane["key"]: cells[lane["key"]] for lane in lanes if cells.get(lane["key"])},
+	}
+
+
 @frappe.whitelist(methods=["POST"])
 def set_personal_grouping(board_name: str, swimlane_field: str):
 	from dinext_kanban.swimlane import save_personal_grouping
@@ -527,10 +554,18 @@ def get_swimlane_column_page(
 	hide_board_children=None,
 	column_values=None,
 	board_name=None,
+	cursor=None,
 ):
 	from dinext_kanban.swimlane import get_swimlane_column_page as _get_page
+	from dinext_kanban.swimlane import page_for_desk
 
 	_set_swimlane_board(doctype, board_name)
+	if cursor is not None:
+		return page_for_desk(
+			doctype, status_field, fields=fields, filters=filters, or_filters=or_filters,
+			columns=column_values, grouping=swimlane_field, column=column, lane=lane_key or "",
+			hide_board_children=hide_board_children, page_length=page_length, cursor=cursor,
+		)
 	return _get_page(
 		doctype,
 		status_field,
@@ -709,6 +744,7 @@ def get_column_page(
 	hide_board_children=None,
 	column_values=None,
 	board_name=None,
+	cursor=None,
 ):
 	"""Return reportview-like page for one flat kanban column."""
 	from frappe.utils import cint
@@ -725,8 +761,16 @@ def get_column_page(
 		_page_rows_as_keys_values,
 		_parse_filters,
 		_parse_or_filters,
+		page_for_desk,
 	)
 
+	if cursor is not None:
+		_set_swimlane_board(doctype, board_name)
+		return page_for_desk(
+			doctype, status_field, fields=fields, filters=filters, or_filters=or_filters,
+			columns=column_values, column=column, hide_board_children=hide_board_children,
+			page_length=page_length, cursor=cursor,
+		)
 	if board_name:
 		frappe.flags.dinext_kanban_board_name = board_name
 
@@ -794,6 +838,25 @@ def get_column_page(
 		paged, fields, doctype=doctype, status_field=status_field
 	)
 	return _page_rows_as_keys_values(paged, fields)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_hidden_children_for_column_list(board_name: str, filters=None, or_filters=None):
+	"""A bounded exclusion list for the native ListView route."""
+	from dinext_kanban.board_query import BoardQuery, active_columns
+
+	board = frappe.get_cached_doc("Kanban Board", board_name)
+	board.check_permission("read")
+	query = BoardQuery(
+		board.reference_doctype, board.field_name, active_columns(board), filters, or_filters,
+		hide_children=True, board=board,
+	)
+	if not query.parent_field:
+		return []
+	rows = query.get_list(["name", query.parent_field], distinct=True, limit_page_length=0)
+	names = {row["name"] for row in rows}
+	return [row["name"] for row in rows if row.get(query.parent_field) in names][:501]
 
 
 @frappe.whitelist(methods=["POST"])
