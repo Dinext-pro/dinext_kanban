@@ -56,8 +56,10 @@ class NativeKanbanView {
       field_name: 'status',
       fields: ['expected_end_date', 'project'],
       custom_highlighted_field: 'priority',
+      custom_swimlane_field: '',
       columns: [],
     }
+    this.grouping = { field: '', options: [] }
     this.card_meta = { title_field: { fieldname: 'subject' } }
     this.fields = []
     this.data = options.data || []
@@ -659,12 +661,18 @@ test('get_board parses fields on a copy and leaves synced locals as a JSON strin
     field_name: 'status',
     columns: [],
   }
+  syncedLocals.custom_swimlane_field = 'project'
   frappeApi.db.get_doc.mockResolvedValue(syncedLocals)
+  frappeApi.call = mockFrappeCall({
+    'dinext_kanban.api.get_personal_grouping': () => ({ field: '', options: [] }),
+  })
 
   await view.get_board()
 
   expect(syncedLocals.fields).toBe('["expected_end_date","project"]')
   expect(view.board).not.toBe(syncedLocals)
+  expect(syncedLocals.custom_swimlane_field).toBe('project')
+  expect(view.getSwimlaneFieldValue()).toBe('')
   expect(view.board.fields).toEqual(['expected_end_date', 'project'])
   expect(view.board.filters_array).toEqual([])
   expect(view.filters).toEqual([])
@@ -778,7 +786,9 @@ test('inserts Minimize checkbox before the Filter control on beta render', async
   const control = document.querySelector('.dinext-kanban-minimize-control')
   const filterSection = document.querySelector('.filter-section')
   expect(control).toBeTruthy()
-  expect(control.nextElementSibling).toBe(filterSection)
+  const groupBy = document.querySelector('.dinext-kanban-groupby-control')
+  expect(control.nextElementSibling).toBe(groupBy)
+  expect(groupBy.nextElementSibling).toBe(filterSection)
   expect(control.getAttribute('aria-label')).toBe('Minimize')
   expect(control.getAttribute('title')).toBe('Minimize')
   expect(control.querySelector('use[href="#icon-collapse"]')).toBeTruthy()
@@ -845,12 +855,7 @@ function mockFrappeCall(handlers = {}) {
 test('inserts Show child tasks between Minimize and Group By for tree doctypes', async () => {
   const frappeApi = {
     provide: vi.fn(),
-    call: mockFrappeCall({
-      'dinext_kanban.api.get_swimlane_field_options': () => ([
-        { value: '__assign', label: 'Assigned To' },
-        { value: 'priority', label: 'Priority' },
-      ]),
-    }),
+    call: mockFrappeCall(),
     assets: {
       bundled_asset: vi.fn((asset) => (
         asset.includes('css')
@@ -910,9 +915,7 @@ test('inserts Show child tasks between Minimize and Group By for tree doctypes',
 test('hides Show child tasks control for non-tree doctypes', async () => {
   const frappeApi = {
     provide: vi.fn(),
-    call: mockFrappeCall({
-      'dinext_kanban.api.get_swimlane_field_options': () => ([]),
-    }),
+    call: mockFrappeCall(),
     assets: {
       bundled_asset: vi.fn((asset) => (
         asset.includes('css')
@@ -956,12 +959,7 @@ test('hides Show child tasks control for non-tree doctypes', async () => {
 test('inserts Group By between Minimize and Filter when board write is allowed', async () => {
   const frappeApi = {
     provide: vi.fn(),
-    call: mockFrappeCall({
-      'dinext_kanban.api.get_swimlane_field_options': () => ([
-        { value: '__assign', label: 'Assigned To' },
-        { value: 'priority', label: 'Priority' },
-      ]),
-    }),
+    call: mockFrappeCall(),
     assets: {
       bundled_asset: vi.fn((asset) => (
         asset.includes('css')
@@ -990,6 +988,10 @@ test('inserts Group By between Minimize and Filter when board write is allowed',
   const view = new frappeApi.views.KanbanView()
   view.board_perms = { write: true }
   view.board.custom_swimlane_field = ''
+  view.grouping.options = [
+    { value: '__assign', label: 'Assigned To' },
+    { value: 'priority', label: 'Priority' },
+  ]
   view.$filter_section = createFilterSection()
 
   view.render()
@@ -1010,7 +1012,7 @@ test('inserts Group By between Minimize and Filter when board write is allowed',
   expect(groupby.querySelectorAll('.dropdown-item.option').length).toBe(3)
 })
 
-test('hides Group By when board write is not allowed', async () => {
+test('readers can group without board write access', async () => {
   const frappeApi = {
     provide: vi.fn(),
     call: mockFrappeCall(),
@@ -1049,24 +1051,15 @@ test('hides Group By when board write is not allowed', async () => {
   })
 
   expect(document.querySelector('.dinext-kanban-minimize-control')).toBeTruthy()
-  expect(document.querySelector('.dinext-kanban-groupby-control')).toBeNull()
+  expect(document.querySelector('.dinext-kanban-groupby-control')).toBeTruthy()
 })
 
-test('Group By change persists via set_swimlane_field and refreshes the board', async () => {
-  const refreshBoard = vi.fn()
-  window.__dinextKanbanStore = {
-    state: { minimize_cards: false },
-    getters: { canEditBoard: true },
-    dispatch: refreshBoard,
-  }
+test('Group By saves only this user’s selection and refreshes the board', async () => {
   const frappeApi = {
     provide: vi.fn(),
     call: mockFrappeCall({
-      'dinext_kanban.api.get_swimlane_field_options': () => ([
-        { value: '__assign', label: 'Assigned To' },
-      ]),
-      'dinext_kanban.api.set_swimlane_field': ({ swimlane_field }) => ({
-        custom_swimlane_field: swimlane_field,
+      'dinext_kanban.api.set_personal_grouping': ({ swimlane_field }) => ({
+        field: swimlane_field,
       }),
     }),
     assets: {
@@ -1095,9 +1088,11 @@ test('Group By change persists via set_swimlane_field and refreshes the board', 
     globalThis.__,
   )
   const view = new frappeApi.views.KanbanView()
-  view.board_perms = { write: true }
+  view.board_perms = { read: true }
+  view.refresh = vi.fn()
   view.board_name = 'Task Board'
   view.board.custom_swimlane_field = ''
+  view.grouping = { field: '', options: [{ value: '__assign', label: 'Assigned To' }] }
   view.$filter_section = createFilterSection()
 
   view.render()
@@ -1113,17 +1108,14 @@ test('Group By change persists via set_swimlane_field and refreshes the board', 
 
   expect(frappeApi.call).toHaveBeenCalledWith(
     expect.objectContaining({
-      method: 'dinext_kanban.api.set_swimlane_field',
+      method: 'dinext_kanban.api.set_personal_grouping',
       args: {
         board_name: 'Task Board',
         swimlane_field: '__assign',
       },
     }),
   )
-  expect(view.board.custom_swimlane_field).toBe('__assign')
-  expect(refreshBoard).toHaveBeenCalledWith('refreshBoard', {
-    board_name: 'Task Board',
-    forceConfig: true,
-  })
-  delete window.__dinextKanbanStore
+  expect(view.board.custom_swimlane_field).toBe('')
+  expect(view.getSwimlaneFieldValue()).toBe('__assign')
+  expect(view.refresh).toHaveBeenCalledOnce()
 })

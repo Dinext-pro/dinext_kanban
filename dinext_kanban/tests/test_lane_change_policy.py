@@ -76,14 +76,15 @@ class TestMoveCardToCellLanePolicy(FrappeTestCase):
 			workflow=None,
 		)
 
-		move_card_to_cell(
-			"Task Board",
-			"TASK-1",
-			to_column=None,
-			from_lane="A",
-			to_lane="B",
-			expected_modified="2026-07-10 10:00:00",
-		)
+		with patch("dinext_kanban.swimlane.personal_grouping", return_value={"field": "project"}):
+			move_card_to_cell(
+				"Task Board",
+				"TASK-1",
+				to_column=None,
+				from_lane="A",
+				to_lane="B",
+				expected_modified="2026-07-10 10:00:00",
+			)
 
 		assert_lane.assert_called_once_with(doc, "project", "field")
 		apply_lane.assert_called_once()

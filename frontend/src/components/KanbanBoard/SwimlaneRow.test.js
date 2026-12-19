@@ -189,6 +189,22 @@ test('hydrates immediately when a visible lane is expanded', async () => {
   wrapper.unmount()
 })
 
+test.each(['click', 'keydown.enter'])('loads an explicitly opened lane on %s even before visibility is reported', async (event) => {
+  const { dispatch, wrapper } = mountRow()
+  await nextTick()
+  observerCallback([{ isIntersecting: false }])
+  const toggle = wrapper.get('.swimlane-lane-sticky')
+  await toggle.trigger(event)
+  expect(toggle.attributes('aria-expanded')).toBe('true')
+  expect(dispatch).toHaveBeenCalledWith('ensureLaneHydrated', { laneKey: 'proj-a' })
+
+  dispatch.mockClear()
+  await toggle.trigger(event)
+  expect(toggle.attributes('aria-expanded')).toBe('false')
+  expect(dispatch).not.toHaveBeenCalledWith('ensureLaneHydrated', expect.anything())
+  wrapper.unmount()
+})
+
 test('renders assignee avatar in assign swimlane header', async () => {
   frappe.avatar.mockClear()
   const { wrapper } = mountRow({

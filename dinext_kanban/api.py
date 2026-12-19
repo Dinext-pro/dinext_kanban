@@ -432,6 +432,21 @@ def get_swimlane_field_options(
 	)
 
 
+@frappe.whitelist()
+@frappe.read_only()
+def get_personal_grouping(board_name: str):
+	from dinext_kanban.swimlane import personal_grouping
+
+	return personal_grouping(frappe.get_doc("Kanban Board", board_name))
+
+
+@frappe.whitelist(methods=["POST"])
+def set_personal_grouping(board_name: str, swimlane_field: str):
+	from dinext_kanban.swimlane import save_personal_grouping
+
+	return save_personal_grouping(frappe.get_doc("Kanban Board", board_name), swimlane_field)
+
+
 @frappe.whitelist(methods=["POST"])
 def set_swimlane_field(board_name, swimlane_field=None):
 	"""Persist Kanban Board.custom_swimlane_field after validating options."""
@@ -449,13 +464,22 @@ def set_swimlane_field(board_name, swimlane_field=None):
 	return {"custom_swimlane_field": board.custom_swimlane_field or ""}
 
 
+def _set_swimlane_board(doctype, board_name):
+	if not board_name:
+		return
+	board = frappe.get_cached_doc("Kanban Board", board_name)
+	board.check_permission("read")
+	if board.reference_doctype != doctype:
+		raise frappe.PermissionError
+	frappe.flags.dinext_kanban_board_name = board.name
+
+
 @frappe.whitelist()
 @frappe.read_only()
 def get_swimlane_lanes(doctype, swimlane_field, filters=None, or_filters=None, board_name=None):
 	from dinext_kanban.swimlane import get_swimlane_lanes as _get_lanes
 
-	if board_name:
-		frappe.flags.dinext_kanban_board_name = board_name
+	_set_swimlane_board(doctype, board_name)
 	return _get_lanes(doctype, swimlane_field, filters=filters, or_filters=or_filters)
 
 
@@ -474,8 +498,7 @@ def get_cell_totals(
 ):
 	from dinext_kanban.swimlane import get_cell_totals as _get_cell_totals
 
-	if board_name:
-		frappe.flags.dinext_kanban_board_name = board_name
+	_set_swimlane_board(doctype, board_name)
 	return _get_cell_totals(
 		doctype,
 		status_field,
@@ -507,8 +530,7 @@ def get_swimlane_column_page(
 ):
 	from dinext_kanban.swimlane import get_swimlane_column_page as _get_page
 
-	if board_name:
-		frappe.flags.dinext_kanban_board_name = board_name
+	_set_swimlane_board(doctype, board_name)
 	return _get_page(
 		doctype,
 		status_field,
@@ -543,8 +565,7 @@ def get_swimlane_lane_page(
 ):
 	from dinext_kanban.swimlane import get_swimlane_lane_page as _get_page
 
-	if board_name:
-		frappe.flags.dinext_kanban_board_name = board_name
+	_set_swimlane_board(doctype, board_name)
 	return _get_page(
 		doctype,
 		status_field,
@@ -786,11 +807,11 @@ def move_card_to_cell(
 	workflow_action=None,
 ):
 	"""Move card across status column and/or swimlane membership."""
-	from dinext_kanban.swimlane import apply_lane_membership, resolve_swimlane_mode
+	from dinext_kanban.swimlane import apply_lane_membership, personal_grouping, resolve_swimlane_mode
 
 	context = BoardContext(board_name)
 	board = frappe.get_doc("Kanban Board", board_name)
-	swimlane_field = (board.get("custom_swimlane_field") or "").strip()
+	swimlane_field = personal_grouping(board)["field"]
 	doc = frappe.get_doc(context.ref_doctype, name)
 	doc.check_permission("write")
 
@@ -802,11 +823,13 @@ def move_card_to_cell(
 
 	column_changed = to_column is not None and doc.get(context.field_name) != to_column
 	lane_changed = (
-		swimlane_field
-		and from_lane is not None
+		from_lane is not None
 		and to_lane is not None
 		and str(from_lane or "") != str(to_lane or "")
 	)
+
+	if lane_changed and not swimlane_field:
+		frappe.throw(_("The grouping has changed. Refresh the board and try again."))
 
 	if column_changed:
 		move_mode = assert_move_allowed(doc, context, to_column, workflow_action)
