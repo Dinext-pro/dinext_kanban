@@ -10,12 +10,6 @@ required_apps = ["dinext_common", "erpnext"]
 
 fixtures = [
     {
-        "doctype": "Custom HTML Block",
-        "filters": [
-            ["name", "in", ["My Kanban"]]
-        ]
-    },
-    {
         "doctype": "Kanban Column Value",
         "filters": [
             ["name", "in", ["Open", "Working", "Overdue"]]
@@ -119,6 +113,7 @@ doctype_tree_js = {
 # before_install = "dinext_kanban.install.before_install"
 after_install = "dinext_kanban.install.after_install"
 after_migrate = ["dinext_kanban.install.after_migrate"]
+after_sync = "dinext_kanban.install.configure_my_board"
 
 # Uninstallation
 # ------------
@@ -279,3 +274,4 @@ override_whitelisted_methods = {
 # }
 
 dinext_dashboard_providers = ["dinext_kanban.dashboard.provide"]
+dinext_dashboard_target_access = ["dinext_kanban.workspace_navigation.target_access"]
