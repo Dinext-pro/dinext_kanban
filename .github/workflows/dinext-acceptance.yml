@@ -59,6 +59,16 @@ jobs:
           npm install --global yarn@1.22.22
           sudo install -d -o "$(id -un)" -g "$(id -gn)" /home/frappe
           ln -s "$RUNNER_TEMP/dinext-test-bench" /home/frappe/frappe-bench
+          # Exercise both applications together at the reviewed Common revision (PR #110).
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path('ci-support/.github/ci/public-apps.json')
+          catalog = json.loads(path.read_text())
+          catalog['dinext_common']['ci_sha'] = '57e469cf5f2ed35b957a388db3b422f4da1862c9'
+          path.write_text(json.dumps(catalog))
+          PY
           python ci-support/.github/ci/bench_tests.py "$GITHUB_WORKSPACE"
       - name: Test the card controls and run Desk scenarios
         env:

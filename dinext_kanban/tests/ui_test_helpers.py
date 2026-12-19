@@ -9,6 +9,7 @@ import frappe
 import frappe.share
 
 from dinext_kanban.tests.move_fixtures import make_records
+from dinext_kanban.tests.workspace_navigation_ui import seed as seed_workspace_navigation
 
 
 def seed():
@@ -25,6 +26,7 @@ def seed():
 	for key in ("reader", "writer"):
 		frappe.share.add_docshare("Project", project.name, user=data[key], notify=0)
 	seed_paging(project.name, data)
+	data["workspace_navigation"] = seed_workspace_navigation(data)
 	path = Path(os.environ["KANBAN_TEST_FIXTURE"])
 	with path.open("x", encoding="utf-8") as fixture:
 		path.chmod(0o600)
