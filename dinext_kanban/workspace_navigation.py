@@ -113,6 +113,8 @@ def _destination(workspace_name):
 		workspace = frappe.get_cached_doc("Workspace", workspace_name)
 		if not uses_launcher(workspace):
 			return False, None
+		if not frappe.has_permission("Workspace", "read", doc=workspace):
+			return True, None
 		return True, _readable_destination(workspace)
 	except (frappe.DoesNotExistError, frappe.PermissionError):
 		del frappe.local.message_log[message_count:]
@@ -144,7 +146,5 @@ def get_workspace_board(workspace: str, private_workspace: int = 0):
 			continue
 		if not public and page.get("for_user") != frappe.session.user:
 			continue
-		if not frappe.has_permission("Workspace", "read", doc=name):
-			return None
 		return _destination(name)[1]
 	return None

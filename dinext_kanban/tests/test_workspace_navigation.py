@@ -47,14 +47,32 @@ class TestWorkspaceNavigation(FrappeTestCase):
 			self.assertIsNone(navigation._readable_destination(workspace))
 
 	def test_sidebar_guard_refuses_board_but_does_not_filter_other_workspaces(self):
-		workspace = launcher_workspace("Kanban destination", "Missing board")
+		workspace = launcher_workspace("Missing Kanban destination", "Missing board")
 		with (
 			patch.object(navigation, "_launcher_workspaces", return_value={workspace.title}),
 			patch.object(frappe, "get_cached_doc", return_value=workspace),
+			patch.object(frappe, "has_permission", return_value=True),
 			patch.object(navigation, "_readable_destination", side_effect=frappe.DoesNotExistError),
 		):
 			self.assertIs(navigation.target_access(frappe._dict(kind="Workspace", name=workspace.title), "open"), False)
 			self.assertIsNone(navigation.target_access(frappe._dict(kind="Workspace", name="Unrelated"), "open"))
+
+	def test_launcher_uses_the_updated_shortcut_on_the_next_request(self):
+		workspace = launcher_workspace("Retargeted Kanban destination", "First board")
+		page = {"name": workspace.title, "title": workspace.title, "public": 1}
+		with (
+			patch.object(frappe, "get_cached_value", return_value="System User"),
+			patch.object(frappe, "override_whitelisted_method", return_value="frappe.desk.desktop.get_workspace_sidebar_items"),
+			patch("frappe.desk.desktop.get_workspace_sidebar_items", return_value={"pages": [page]}),
+			patch.object(navigation, "_launcher_workspaces", return_value={workspace.title}),
+			patch.object(frappe, "get_cached_doc", return_value=workspace),
+			patch.object(frappe, "has_permission", return_value=True),
+			patch.object(navigation, "_readable_destination", side_effect=lambda doc: {"board": doc.shortcuts[0].kanban_board}),
+		):
+			self.assertEqual(navigation.get_workspace_board("retargeted-kanban-destination"), {"board": "First board"})
+			workspace.shortcuts[0].kanban_board = "Second board"
+			frappe.local.request_cache.clear()
+			self.assertEqual(navigation.get_workspace_board("retargeted-kanban-destination"), {"board": "Second board"})
 
 	def test_launcher_api_does_not_resolve_a_workspace_outside_desk_navigation(self):
 		with (

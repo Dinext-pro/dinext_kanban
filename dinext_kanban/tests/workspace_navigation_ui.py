@@ -45,12 +45,13 @@ def seed(data):
 			kanban_board_name=f"{prefix} {suffix}",
 			reference_doctype="ToDo",
 			field_name="status",
-			owner=data["writer"] if private else "Administrator",
 			private=int(private),
 			columns=[{"column_name": "Open"}, {"column_name": "Closed"}],
 			filters=json.dumps([["ToDo", "description", "like", prefix + "%"]]),
 			fields='["description"]',
 		).insert()
+		if private:
+			board.db_set("owner", data["writer"])
 		workspace = launcher_workspace(f"{board.name} Workspace", board.name).insert()
 		result[key] = {"board": board.name, "workspace": workspace.name, "path": "/app/" + slug(workspace.title)}
 		items.append({"section": "My Work", "element_type": "Workspace", "target": workspace.name, "label": label, "enabled": 1})

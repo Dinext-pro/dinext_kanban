@@ -32,6 +32,7 @@ jobs:
       DINEXT_NOTIFICATIONS_ENABLED: 'false'
       DINEXT_DOCS_AGENT_ENABLED: '0'
       DINEXT_WIKI_PUBLISH_ENABLED: '0'
+      DINEXT_COMMON_REVISION: 57e469cf5f2ed35b957a388db3b422f4da1862c9
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -40,13 +41,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: Dinext-pro/dinext-common
-          ref: f696ef32079e073554a88c1f7db26e5cd7a3ba85
+          ref: ${{ env.DINEXT_COMMON_REVISION }}
           path: ci-support
           persist-credentials: false
           sparse-checkout: .github/ci
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
-          python-version: '3.11'
+          python-version: '3.12'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
@@ -62,11 +63,12 @@ jobs:
           # Exercise both applications together at the reviewed Common revision (PR #110).
           python - <<'PY'
           import json
+          import os
           from pathlib import Path
 
           path = Path('ci-support/.github/ci/public-apps.json')
           catalog = json.loads(path.read_text())
-          catalog['dinext_common']['ci_sha'] = '57e469cf5f2ed35b957a388db3b422f4da1862c9'
+          catalog['dinext_common']['ci_sha'] = os.environ['DINEXT_COMMON_REVISION']
           path.write_text(json.dumps(catalog))
           PY
           python ci-support/.github/ci/bench_tests.py "$GITHUB_WORKSPACE"
