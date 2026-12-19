@@ -49,7 +49,8 @@ class TestWorkspaceNavigation(FrappeTestCase):
 	def test_sidebar_guard_refuses_board_but_does_not_filter_other_workspaces(self):
 		workspace = launcher_workspace("Missing Kanban destination", "Missing board")
 		with (
-			patch.object(navigation, "_launcher_workspaces", return_value={workspace.title}),
+			patch.object(navigation, "launcher_workspaces", return_value={workspace.title}),
+			patch.object(navigation, "_is_managed_launcher", return_value=True),
 			patch.object(frappe, "get_cached_doc", return_value=workspace),
 			patch.object(frappe, "has_permission", return_value=True),
 			patch.object(navigation, "_readable_destination", side_effect=frappe.DoesNotExistError),
@@ -64,7 +65,8 @@ class TestWorkspaceNavigation(FrappeTestCase):
 			patch.object(frappe, "get_cached_value", return_value="System User"),
 			patch.object(frappe, "override_whitelisted_method", return_value="frappe.desk.desktop.get_workspace_sidebar_items"),
 			patch("frappe.desk.desktop.get_workspace_sidebar_items", return_value={"pages": [page]}),
-			patch.object(navigation, "_launcher_workspaces", return_value={workspace.title}),
+			patch.object(navigation, "launcher_workspaces", return_value={workspace.title}),
+			patch.object(navigation, "_is_managed_launcher", return_value=True),
 			patch.object(frappe, "get_cached_doc", return_value=workspace),
 			patch.object(frappe, "has_permission", return_value=True),
 			patch.object(navigation, "_readable_destination", side_effect=lambda doc: {"board": doc.shortcuts[0].kanban_board}),
@@ -84,10 +86,13 @@ class TestWorkspaceNavigation(FrappeTestCase):
 			self.assertIsNone(navigation.get_workspace_board("hidden-workspace"))
 			destination.assert_not_called()
 
-	def test_upgrade_keeps_an_existing_site_shortcut_and_custom_script(self):
+	def test_upgrade_preserves_site_configuration_and_seeds_the_shared_launcher(self):
 		script = "// Site launcher"
 		old_launcher = Mock(script=script, html="<span>Site loader</span>")
 		workspace = launcher_workspace("Kanban destination", "Site board")
+		renamed_workspace = launcher_workspace("Renamed Kanban workspace", None)
+		renamed_workspace.shortcuts = []
+		inserted_shortcut = Mock()
 		with (
 			patch.object(frappe.db, "exists", return_value=True),
 			patch.object(frappe, "get_doc", return_value=old_launcher),
@@ -97,8 +102,13 @@ class TestWorkspaceNavigation(FrappeTestCase):
 		with (
 			patch.object(install, "LEGACY_LAUNCHER_SOURCE", install.sha256(script.encode()).hexdigest()),
 			patch.object(frappe.db, "exists", return_value=True),
-			patch.object(frappe, "get_doc", side_effect=[old_launcher, workspace]),
+			patch.object(install, "launcher_workspaces", return_value={workspace.title, renamed_workspace.title}),
+			patch.object(frappe, "get_doc", side_effect=[old_launcher, workspace, renamed_workspace]),
+			patch.object(renamed_workspace, "append", return_value=inserted_shortcut) as append,
+			patch.object(renamed_workspace, "clear_cache"),
 		):
 			install.configure_my_board()
 			old_launcher.db_set.assert_called_once_with({"script": navigation.LAUNCHER_SCRIPT})
 			self.assertEqual([shortcut.kanban_board for shortcut in workspace.shortcuts], ["Site board"])
+			append.assert_called_once_with("shortcuts", install.DEFAULT_SHORTCUT)
+			inserted_shortcut.db_insert.assert_called_once_with()

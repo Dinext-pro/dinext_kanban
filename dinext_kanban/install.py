@@ -13,10 +13,10 @@ from dinext_kanban.workspace_navigation import (
 	LAUNCHER_SCRIPT,
 	kanban_shortcut,
 	launcher_code,
+	launcher_workspaces,
 	uses_launcher,
 )
 
-DEFAULT_WORKSPACE = "Моя доска"
 DEFAULT_SHORTCUT = {
 	"type": "DocType",
 	"doc_view": "Kanban",
@@ -43,12 +43,14 @@ def configure_my_board():
 			doctype="Custom HTML Block", name=LAUNCHER, private=0, html=LAUNCHER_HTML, script=LAUNCHER_SCRIPT
 		).insert()
 
-	if not frappe.db.exists("Workspace", DEFAULT_WORKSPACE):
-		return
-	workspace = frappe.get_doc("Workspace", DEFAULT_WORKSPACE)
-	if uses_launcher(workspace) and not kanban_shortcut(workspace):
-		workspace.append("shortcuts", DEFAULT_SHORTCUT).db_insert()
-		workspace.clear_cache()
+	# The original shared launcher used the same destination from every Workspace.
+	for name in sorted(launcher_workspaces()):
+		if not frappe.db.exists("Workspace", name):
+			continue
+		workspace = frappe.get_doc("Workspace", name)
+		if uses_launcher(workspace) and not kanban_shortcut(workspace):
+			workspace.append("shortcuts", DEFAULT_SHORTCUT).db_insert()
+			workspace.clear_cache()
 
 
 def ensure_kanban_column_values_for_boards() -> list[str]:

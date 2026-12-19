@@ -55,9 +55,7 @@ def uses_launcher(workspace):
 
 
 @request_cache
-def _launcher_workspaces():
-	if launcher_code(frappe.db.get_value("Custom HTML Block", LAUNCHER, "script")) != LAUNCHER_SCRIPT:
-		return frozenset()
+def launcher_workspaces():
 	# These rows describe the application launcher, not the data visible to a viewer.
 	return frozenset(
 		frappe.get_all(
@@ -66,6 +64,11 @@ def _launcher_workspaces():
 			pluck="parent",
 		)
 	)
+
+
+@request_cache
+def _is_managed_launcher():
+	return launcher_code(frappe.db.get_value("Custom HTML Block", LAUNCHER, "script")) == LAUNCHER_SCRIPT
 
 
 def _readable_destination(workspace):
@@ -105,7 +108,7 @@ def _readable_destination(workspace):
 @request_cache
 def _destination(workspace_name):
 	"""Return (managed, route) for an already identified Workspace."""
-	if workspace_name not in _launcher_workspaces():
+	if workspace_name not in launcher_workspaces() or not _is_managed_launcher():
 		return False, None
 	message_count = len(frappe.local.message_log)
 	previous_error = frappe.flags.error_message
