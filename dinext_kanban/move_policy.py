@@ -33,6 +33,7 @@ class BoardContext:
 
 	def __init__(self, board_name):
 		board = frappe.get_doc("Kanban Board", board_name)
+		board.check_permission("read")
 		if not board.reference_doctype or not board.field_name:
 			frappe.throw(_("Kanban Board is not configured correctly."))
 
@@ -238,9 +239,8 @@ def get_card_move_policy(doc, context):
 	can_drag = False
 	destinations = {}
 
-	try:
-		doc.check_permission("write")
-	except frappe.PermissionError:
+	# check_permission can queue a dialog even when the exception is handled.
+	if not frappe.has_permission(doc.doctype, "write", doc=doc):
 		return {
 			"can_drag": False,
 			"destinations": {
@@ -409,6 +409,8 @@ def get_move_options(board_name, names):
 		doc = frappe.get_doc(context.ref_doctype, name)
 		try:
 			results[name] = get_card_move_policy(doc, context)
+		except frappe.PermissionError:
+			raise
 		except Exception:
 			frappe.logger("dinext_kanban").error(
 				"Failed to build move policy for %s %s",
