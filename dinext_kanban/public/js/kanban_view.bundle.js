@@ -164,6 +164,23 @@ function normalizeBoardDoc(board) {
 }
 
 const DinextKanbanView = class KanbanView extends NativeKanbanView {
+    async refresh(refresh_header = false) {
+        if (!this.board || !bootstrap || this._useNativeCards) return super.refresh(refresh_header);
+        const args = this.get_args();
+        if (this.no_change?.({ args, grouping: this.getSwimlaneFieldValue() })) return;
+        this._deskPaging = true;
+        this.data ||= [];
+        this.$result.show?.();
+        this.$no_result?.hide?.();
+        this.before_render?.();
+        await this.render();
+        this.after_render?.();
+        this.reset_defaults?.();
+        this.update_url_with_filters?.();
+        this.setup_realtime_updates?.();
+        this.settings?.refresh?.(this);
+    }
+
     async setup_defaults() {
         await super.setup_defaults();
         this.page_length = 100;
@@ -426,17 +443,29 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
         textEl.textContent = option?.label || this.getGroupByNoneLabel();
     }
 
-    setup_groupby_control() {
-        // Desk hides .custom-actions on phones. Keep a single dropdown in
-        // the visible page actions, with the filter host as a legacy fallback.
+    resolveGroupByPlacement() {
+        const filter = this.resolveCustomActionsHost();
+        if (filter && window.getComputedStyle(filter.host).display !== "none") return filter;
         const actions = this.page?.page_actions?.[0];
-        const placement = actions
+        return actions
             ? { host: actions, insertBeforeNode: actions.querySelector(".standard-actions") }
-            : this.resolveCustomActionsHost();
-        if (!placement) return;
-        const { host, insertBeforeNode } = placement;
+            : filter;
+    }
 
-        let control = host.querySelector(".dinext-kanban-groupby-control");
+    placeGroupByControl() {
+        const placement = this.resolveGroupByPlacement();
+        const control = this.$groupby_control;
+        if (!placement || !control) return;
+        const { host, insertBeforeNode } = placement;
+        if (control.parentNode !== host || control.nextElementSibling !== insertBeforeNode) {
+            host.insertBefore(control, insertBeforeNode);
+        }
+    }
+
+    setup_groupby_control() {
+        const placement = this.resolveGroupByPlacement();
+        if (!placement) return;
+        let control = this.$groupby_control || placement.host.querySelector(".dinext-kanban-groupby-control");
         if (!control) {
             control = document.createElement("div");
             control.className = "dinext-kanban-groupby-control";
@@ -464,10 +493,24 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
 
             btnGroup.append(button, menu);
             control.append(btnGroup);
-            host.insertBefore(control, insertBeforeNode);
         }
 
         this.$groupby_control = control;
+        this.placeGroupByControl();
+        const filterHost = this.resolveCustomActionsHost()?.host;
+        if (filterHost && typeof window.ResizeObserver === "function" && this._groupbyHost !== filterHost) {
+            this._groupbyObserver?.disconnect();
+            this._groupbyHost = filterHost;
+            this._groupbyObserver = new window.ResizeObserver(() => {
+                if (this._groupbyFrame != null) return;
+                // Moving the control can resize its host. Wait until observation has finished.
+                this._groupbyFrame = window.requestAnimationFrame(() => {
+                    this._groupbyFrame = null;
+                    this.placeGroupByControl();
+                });
+            });
+            this._groupbyObserver.observe(filterHost);
+        }
         this.updateGroupByButtonLabel();
         this.render_groupby_menu(this.grouping?.options || []);
     }
@@ -540,6 +583,13 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
     }
 
     remove_groupby_control() {
+        this._groupbyObserver?.disconnect();
+        if (this._groupbyFrame != null) {
+            window.cancelAnimationFrame(this._groupbyFrame);
+            this._groupbyFrame = null;
+        }
+        this._groupbyObserver = null;
+        this._groupbyHost = null;
         const control = this.$groupby_control
             || document.querySelector(".dinext-kanban-groupby-control");
         control?.remove?.();
@@ -547,10 +597,11 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
     }
 
     render() {
+        if (this._useNativeCards) return this.renderOld();
         const renderToken = Symbol("dinext-kanban-render");
         this.dinext_kanban_render_token = renderToken;
 
-        Promise.resolve()
+        return Promise.resolve()
             .then(() => {
                 if (this.dinext_kanban_render_token !== renderToken) return;
                 if (!bootstrap) {
@@ -567,7 +618,7 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
                 this.remove_minimize_cards_control();
                 this.remove_show_child_tasks_control();
                 this.remove_groupby_control();
-                this.renderOld();
+                return this.restoreNativeCards();
             });
     }
 
@@ -583,14 +634,14 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
             cards: this.data,
             args: this.get_args(),
             board_perms: this.board_perms || {},
+            ...(this._deskPaging ? { deskPaging: true } : {}),
         };
         const mountNode = this.$result.find("#kanbanapp")[0] || null;
 
         this.setup_page_head_controls();
 
         if (mountNode && window.isDinextKanbanMountedOn?.(mountNode) && window.hydrateDinextKanban) {
-            window.hydrateDinextKanban(initialData);
-            return;
+            return window.hydrateDinextKanban(initialData);
         }
 
         if (mountNode) {
@@ -609,7 +660,7 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
                     message: __("Dinext Kanban failed to load. Using the standard Kanban view."),
                     indicator: "orange",
                 });
-                this.renderOld();
+                return this.restoreNativeCards();
             }
             return;
         }
@@ -630,8 +681,16 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
                 message: __("Dinext Kanban failed to load. Using the standard Kanban view."),
                 indicator: "orange",
             });
-            this.renderOld();
+            return this.restoreNativeCards();
         }
+    }
+
+    restoreNativeCards() {
+        if (!this._deskPaging) return this.renderOld();
+        this._deskPaging = false;
+        this._useNativeCards = true;
+        this.last_args = null;
+        return super.refresh();
     }
 
     renderOld() {

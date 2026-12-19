@@ -34,6 +34,7 @@ onBeforeUnmount(() => {
 
 const lanes = computed(() => store.getters.getLanes)
 const columnTotalAcrossLanes = computed(() => {
+  if (store.state.deskPaging) return store.state.columnTotals[props.column.column_name]
   let sum = 0
   let any = false
   for (const lane of lanes.value) {
