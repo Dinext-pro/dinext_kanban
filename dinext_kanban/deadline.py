@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import frappe
-from frappe.utils import cint, getdate, today
+from frappe.utils import cint, create_batch, getdate, today
 
 DEADLINE_OVERDUE = "overdue"
 DEADLINE_ATTENTION = "attention"
@@ -213,14 +213,20 @@ def effective_deadline_bucket(
 	return raw
 
 
-def resolve_projects_holiday_lists(projects: list[str] | None = None) -> dict[str, str | None]:
+def resolve_projects_holiday_lists(projects=None) -> dict[str, str | None]:
 	"""Map project name → holiday list (may be None). Includes '' for default."""
-	out: dict[str, str | None] = {"": resolve_holiday_list(None)}
-	for project in projects or []:
-		project = str(project or "").strip()
-		if not project or project in out:
-			continue
-		out[project] = resolve_holiday_list(project)
+	default = resolve_holiday_list(None)
+	names = {str(project).strip() for project in projects or () if project}
+	out = dict.fromkeys(names | {""}, default)
+	companies = {None: default, "": default}
+	for batch in create_batch(sorted(names - {""}), 500):
+		for row in frappe.get_all(
+			"Project", filters={"name": ("in", list(batch))}, fields=["name", "company", "holiday_list"],
+		):
+			company = row.get("company")
+			if not row.get("holiday_list") and company not in companies:
+				companies[company] = _fallback_company_holiday_list(company)
+			out[row["name"]] = row.get("holiday_list") or companies.get(company, default)
 	return out
 
 
@@ -267,6 +273,55 @@ def classify_card_deadline(
 	return raw
 
 
+def deadline_classifier(
+	projects, *, deadline_field, attention_days, status_field, deadline_columns, as_of=None
+):
+	"""Build a per-request classifier, sharing the working-day boundary for each calendar."""
+	start = getdate(as_of or today())
+	tracked = None if status_field is None or deadline_columns is None else {
+		str(value).strip() for value in deadline_columns
+	}
+	holiday_map = resolve_projects_holiday_lists(projects) if deadline_field else {}
+	boundaries = {}
+
+	def first_planned_day(holiday_list):
+		remaining = (cint(attention_days) or TASK_DEFAULT_ATTENTION_DAYS) + 1
+		cursor = start
+		if not holiday_list:
+			return cursor + timedelta(days=max(0, remaining - 1))
+		while remaining > 0:
+			end = cursor + timedelta(days=max(remaining, 30) - 1)
+			holidays = holiday_dates_in_range(holiday_list, cursor, end)
+			while cursor <= end:
+				if cursor not in holidays:
+					remaining -= 1
+					if remaining == 0:
+						return cursor
+				cursor += timedelta(days=1)
+		return cursor
+
+	def classify(row):
+		if not deadline_field or row.get(deadline_field) in (None, ""):
+			return DEADLINE_NONE
+		try:
+			target = getdate(row[deadline_field])
+		except (ValueError, TypeError, frappe.ValidationError):
+			return DEADLINE_NONE
+		if tracked is not None and str(row.get(status_field) or "").strip() not in tracked:
+			return DEADLINE_PLANNED
+		if target < start:
+			return DEADLINE_OVERDUE
+		project = str(row.get("project") or "").strip()
+		if project not in holiday_map:
+			holiday_map[project] = resolve_holiday_list(project)
+		calendar = holiday_map[project]
+		if calendar not in boundaries:
+			boundaries[calendar] = first_planned_day(calendar)
+		return DEADLINE_ATTENTION if target < boundaries[calendar] else DEADLINE_PLANNED
+
+	return classify
+
+
 def enrich_rows_with_deadline_bucket(
 	rows: list,
 	*,
@@ -279,27 +334,15 @@ def enrich_rows_with_deadline_bucket(
 	"""Attach `_deadline_bucket` on each row dict."""
 	if not deadline_field or not rows:
 		return rows
-	projects = []
-	if has_project_field:
-		for row in rows:
-			project = row.get("project") if isinstance(row, dict) else getattr(row, "project", None)
-			if project:
-				projects.append(str(project))
-	holiday_map = resolve_projects_holiday_lists(projects)
+	classify = deadline_classifier(
+		(row.get("project") for row in rows if has_project_field),
+		deadline_field=deadline_field,
+		attention_days=attention_days,
+		status_field=status_field,
+		deadline_columns=deadline_columns,
+	)
 	for row in rows:
-		as_dict = row if isinstance(row, dict) else row
-		bucket = classify_card_deadline(
-			as_dict if isinstance(as_dict, dict) else dict(as_dict),
-			deadline_field=deadline_field,
-			attention_days=attention_days,
-			holiday_list_by_project=holiday_map,
-			status_field=status_field,
-			deadline_columns=deadline_columns,
-		)
-		if isinstance(row, dict):
-			row["_deadline_bucket"] = bucket
-		else:
-			row["_deadline_bucket"] = bucket
+		row["_deadline_bucket"] = classify(row)
 	return rows
 
 

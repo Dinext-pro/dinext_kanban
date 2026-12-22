@@ -61,34 +61,19 @@
         </svg>
         <span class="kanban-child-count__value">{{ childCountDisplay }}</span>
       </button>
-      <template v-else-if="!childPanelOpen">
-        <span
-          v-if="canDrag"
-          class="drag-handle drag"
-          :aria-label="__('Drag {0}', [title])"
-          role="img"
-        >
-          <svg class="icon icon-sm" aria-hidden="true">
-            <use href="#icon-drag"></use>
-          </svg>
-          <svg class="icon icon-sm" aria-hidden="true">
-            <use href="#icon-drag"></use>
-          </svg>
-        </span>
-        <span
-          v-else
-          class="drag-handle drag-handle-disabled"
-          :aria-label="moveBlockedLabel"
-          role="img"
-        >
-          <svg class="icon icon-sm" aria-hidden="true">
-            <use href="#icon-drag"></use>
-          </svg>
-          <svg class="icon icon-sm" aria-hidden="true">
-            <use href="#icon-drag"></use>
-          </svg>
-        </span>
-      </template>
+      <span
+        v-else-if="!childPanelOpen && canDrag"
+        class="drag-handle drag"
+        :aria-label="__('Drag {0}', [title])"
+        role="img"
+      >
+        <svg class="icon icon-sm" aria-hidden="true">
+          <use href="#icon-drag"></use>
+        </svg>
+        <svg class="icon icon-sm" aria-hidden="true">
+          <use href="#icon-drag"></use>
+        </svg>
+      </span>
     </header>
 
     <div
@@ -205,6 +190,7 @@
 
       <div class="kanban-card-actions" @dblclick.stop>
         <div
+          v-if="canMove"
           class="compact-move-menu"
           @keydown.esc.prevent="closeMoveMenu"
         >
@@ -214,7 +200,7 @@
             class="card-action-button"
             :aria-label="__('Move {0}', [title])"
             :aria-expanded="String(moveMenuOpen)"
-            :disabled="pending || !canMove || inlineBusy"
+            :disabled="pending || inlineBusy"
             :aria-busy="String(moveOptionsLoading)"
             @click="toggleMoveMenu"
           >
@@ -225,7 +211,7 @@
         </div>
         <Teleport to="body">
           <div
-              v-if="moveMenuOpen"
+              v-if="canMove && moveMenuOpen"
               ref="moveMenuPanel"
               class="move-card-menu"
               role="group"
@@ -455,23 +441,13 @@ const title = computed(() => {
 const canDrag = computed(() => (
   isPanelInteractionActive.value && store.getters.canDragCard(props.card.name)
 ))
-const canMove = computed(() => (
-  isPanelInteractionActive.value
-  && store.getters.getAllowedDestinations(props.card.name).length > 0
-))
 const allowedDestinations = computed(() =>
   store.getters.getAllowedDestinations(props.card.name)
     .filter((destination) => destination.columnIndex !== props.columnIndex),
 )
-const moveBlockedLabel = computed(() => {
-  if (inlineBusy.value) {
-    return __('Editing {0}', [title.value], 'DinextKanban.Inline')
-  }
-  if (moveOptionsLoading.value) {
-    return __('Move permissions are loading for {0}', [title.value])
-  }
-  return __('Move is not available for {0}', [title.value])
-})
+const canMove = computed(() => (
+  isPanelInteractionActive.value && allowedDestinations.value.length > 0
+))
 const displayFields = computed(() => props.config.display_fields || [])
 const cardDeadlineTone = computed(() => deadlineToneForCard(props.card, props.config))
 

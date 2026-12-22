@@ -100,6 +100,33 @@ beforeEach(() => {
   cur_list.get_tags_html.mockClear()
 })
 
+test('a readable card with no permitted move offers no move controls', () => {
+  const store = createStore()
+  store.commit('SET_MOVE_OPTIONS_BATCH', {
+    options: {
+      'TASK-1': {
+        can_drag: false,
+        destinations: {
+          Open: { allowed: false, reason: 'no_permission', actions: [] },
+          Done: { allowed: false, reason: 'no_permission', actions: [] },
+        },
+      },
+    },
+    generation: store.state.moveOptionsGeneration,
+  })
+  const wrapper = mount(KanbanCard, {
+    props: {
+      card: store.state.columns[0].cards[0],
+      config: store.state.config,
+      columnIndex: 0,
+    },
+    global: { plugins: [store], stubs: { Teleport: true } },
+  })
+  expect(wrapper.text()).toContain('First task')
+  expect(wrapper.find('.compact-move-menu').exists()).toBe(false)
+  expect(wrapper.find('.drag-handle').exists()).toBe(false)
+})
+
 test('renders a semantic card with labels and a dedicated drag handle', () => {
   const wrapper = mount(KanbanCard, {
     props: {

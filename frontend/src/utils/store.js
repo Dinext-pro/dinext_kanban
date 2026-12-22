@@ -63,6 +63,7 @@ import {
 } from './deadline'
 
 const initialColumnCardMinimum = 15
+const deskPageConcurrency = 4
 const moveOptionsDebounceMs = 50
 const moveOptionsBatchSize = 50
 
@@ -108,6 +109,12 @@ function withColumnDisplayNames(columns, config) {
 
 function visibleBoardColumns(columns) {
   return (columns || []).filter(isActiveColumn)
+}
+
+function deskPageIsCurrent(state) {
+  const { boardGeneration, columnRequestGeneration } = state
+  return () => state.boardGeneration === boardGeneration
+    && state.columnRequestGeneration === columnRequestGeneration
 }
 
 function applyChildTaskVisibility(columns, state) {
@@ -267,8 +274,14 @@ function isSwimlaneFieldReadOnly(state) {
   return Boolean(state.config?.swimlane_field_meta?.read_only)
 }
 
-function canChangeLaneClient(state, _cardName) {
+function canChangeLaneClient(state, cardName) {
   if (!swimlanesActive(state)) {
+    return false
+  }
+  // A DocType grant cannot override a read-only card. A writable card
+  // still has a same_column result when only lane changes are allowed.
+  const options = state.moveOptionsByCard[cardName]
+  if (options && Object.values(options.destinations).every(({ reason }) => reason === 'no_permission')) {
     return false
   }
   if (state.config?.swimlane_mode === 'deadlines') {
@@ -597,11 +610,32 @@ function buildDragMoveFailureResult(payload, preflight = null, error = null) {
 }
 
 export function createKanbanStore() {
+  let summaryRequest = null
+  let pageReads = 0
+  const waitingPageReads = []
+
+  async function readPage(request) {
+    if (pageReads < deskPageConcurrency) {
+      pageReads += 1
+    } else {
+      await new Promise((resolve) => waitingPageReads.push(resolve))
+    }
+    try {
+      return await request()
+    } finally {
+      const next = waitingPageReads.shift()
+      if (next) next()
+      else pageReads -= 1
+    }
+  }
+
   return createStore({
     state: () => ({
       columns: [],
       config: emptyConfig(),
       loading: false,
+      deskPaging: false,
+      deskArgs: {},
       error: '',
       announcement: '',
       pageSize: 100,
@@ -1011,6 +1045,10 @@ export function createKanbanStore() {
       },
       SET_COLUMN_PAGINATION(state, pagination) {
         state.columnPagination = pagination
+      },
+      SET_DESK_PAGING(state, { enabled, args }) {
+        state.deskPaging = enabled
+        state.deskArgs = { filters: args?.filters, or_filters: args?.or_filters }
       },
       SET_COLUMN_TOTALS(state, totals) {
         state.columnTotals = totals
@@ -1612,8 +1650,10 @@ export function createKanbanStore() {
         cards = [],
         args = {},
         board_perms,
+        deskPaging = false,
       }) {
         commit('BEGIN_BOARD_CONTEXT')
+        commit('SET_DESK_PAGING', { enabled: deskPaging, args })
         commit('SET_CONFIG_REQUEST_BOARD', '')
         commit('SET_LOADING', false)
         commit('SET_BOARD_PERMS', resolveBoardPerms(board_perms))
@@ -1636,6 +1676,8 @@ export function createKanbanStore() {
         )
         commit('SET_ERROR', '')
         dispatch('fetchCreateOptions', { board_name: config.board_name })
+
+        if (deskPaging) return dispatch('refreshDeskBoard', { args })
 
         if (config.swimlane_mode && config.swimlane_mode !== 'off') {
           await dispatch('refreshSwimlaneBoard', { args })
@@ -1688,6 +1730,147 @@ export function createKanbanStore() {
           cards: flattenCardsFromColumns(visibleColumns),
           boardGeneration: state.boardGeneration,
         })
+      },
+      async readDeskSummary({ state }) {
+        const params = {
+          board_name: state.config.board_name,
+          ...state.deskArgs,
+          hide_board_children: shouldHideBoardChildren(state),
+        }
+        const key = JSON.stringify([state.boardGeneration, state.countRequestGeneration, params])
+        if (summaryRequest?.key === key) return summaryRequest.promise
+        const current = { key }
+        current.promise = Promise.resolve(frappe.call({
+          method: 'dinext_kanban.api.get_board_summary',
+          args: params,
+        })).then(({ message }) => {
+          const latest = JSON.stringify([
+            state.boardGeneration, state.countRequestGeneration,
+            {
+              board_name: state.config.board_name,
+              ...state.deskArgs,
+              hide_board_children: shouldHideBoardChildren(state),
+            },
+          ])
+          return latest === key ? message : null
+        }).finally(() => {
+          if (summaryRequest === current) summaryRequest = null
+        })
+        summaryRequest = current
+        return current.promise
+      },
+      async refreshDeskBoard({ commit, dispatch, state }, { args } = {}) {
+        const source = args || window.cur_list?.get_args?.() || state.deskArgs
+        commit('SET_DESK_PAGING', { enabled: true, args: source })
+        commit('INVALIDATE_COLUMN_REQUESTS')
+        commit('BEGIN_COUNT_REQUEST')
+        const isCurrent = deskPageIsCurrent(state)
+        commit('SET_LOADING', true)
+        commit('SET_ERROR', '')
+        commit('CLEAR_LANE_HYDRATION')
+        commit('SET_LANES', [])
+        commit('SET_CELL_PAGINATION', {})
+        commit('SET_CELL_TOTALS', {})
+        commit('SET_COLUMNS', state.columns.map((column) => ({ ...column, cards: [] })))
+        commit('SET_COLUMN_PAGINATION', {})
+        commit('SET_COLUMN_TOTALS', {})
+        try {
+          const ready = await dispatch('refreshDeskTotals')
+          if (!ready || !isCurrent()) return false
+          if (swimlanesActive(state)) {
+            await Promise.allSettled(state.expandedLaneKeys.map((laneKey) => dispatch('ensureLaneHydrated', { laneKey })))
+          } else {
+            await Promise.allSettled(state.columns.map((column) => (
+              state.columnTotals[column.column_name] > 0
+                ? dispatch('loadDeskPage', { columnName: column.column_name, pageSize: initialColumnCardMinimum })
+                : null
+            )))
+          }
+          return isCurrent()
+        } catch (error) {
+          if (isCurrent()) commit('SET_ERROR', getErrorMessage(error))
+          return false
+        } finally {
+          if (isCurrent()) commit('SET_LOADING', false)
+        }
+      },
+      async refreshDeskTotals({ commit, dispatch, state }) {
+        const isCurrent = deskPageIsCurrent(state)
+        const generation = state.countRequestGeneration
+        try {
+          const summary = await dispatch('readDeskSummary')
+          if (!summary || !isCurrent() || generation !== state.countRequestGeneration) return false
+          commit('SET_COLUMN_TOTALS', summary.column_totals || {})
+          const byKey = new Map(state.lanes.map((lane) => [lane.key, lane]))
+          const lanes = (summary.lanes || []).map(({ key, label }) => ({
+            key, label,
+            columns: byKey.get(key)?.columns || buildEmptyLaneColumns(state.columns),
+          }))
+          commit('SET_CELL_TOTALS', summary.cell_totals || {})
+          const sorted = sortLanesByOccupancy(lanes, summary.cell_totals)
+          if (swimlanesActive(state)) {
+            commit('SET_LANES', sorted)
+            commit('SET_EXPANDED_LANE_KEYS', resolveExpandedLaneKeys(sorted, state.expandedLaneKeys))
+          }
+          return true
+        } catch (error) {
+          if (isCurrent() && generation === state.countRequestGeneration) commit('SET_ERROR', getErrorMessage(error))
+          return false
+        }
+      },
+      async loadDeskPage(
+        { commit, dispatch, state },
+        { columnName, laneKey = null, pageSize = state.columnPageSize, reset = false } = {},
+      ) {
+        const locate = () => {
+          const laneIndex = laneKey == null ? -1 : state.lanes.findIndex((lane) => lane.key === laneKey)
+          const columns = laneKey == null ? state.columns : state.lanes[laneIndex]?.columns
+          const columnIndex = columns?.findIndex((column) => column.column_name === columnName)
+          return { laneIndex, columnIndex, column: columns?.[columnIndex] }
+        }
+        const { column } = locate()
+        if (!column) return false
+        const flat = laneKey == null
+        const key = flat ? getColumnKey(column) : getCellPaginationKey(laneKey, column)
+        const current = (flat ? state.columnPagination : state.cellPagination)[key]
+        const setPage = (changes) => commit(flat ? 'SET_COLUMN_PAGE_STATE' : 'SET_CELL_PAGE_STATE', { key, changes })
+        if (current?.loading || (!reset && current?.cursor === null)) return true
+        const isCurrent = deskPageIsCurrent(state)
+        setPage({ loading: true, hasMore: true })
+        try {
+          const args = buildFlatColumnPageArgs(state, columnName, state.deskArgs, { start: 0, pageLength: pageSize })
+          args.cursor = reset ? 'first' : current?.cursor || 'first'
+          if (!flat) Object.assign(args, { lane_key: laneKey, swimlane_field: state.config.swimlane_field })
+          const response = await readPage(() => isCurrent() && frappe.call({
+            method: `dinext_kanban.api.get_${flat ? 'column_page' : 'swimlane_column_page'}`,
+            args,
+          }))
+          if (!response || !isCurrent()) return false
+          const placement = locate()
+          if (!placement.column) return false
+          const page = response.message || {}
+          cacheUserInfo(page.user_info)
+          const rows = cardsFromPageMessage(page, page.user_info)
+          const cards = new Map((reset ? [] : placement.column.cards).map((card) => [card.name, card]))
+          for (const card of rows) cards.set(card.name, card)
+          commit('SET_COLUMN_CARDS', {
+            laneIndex: flat ? undefined : placement.laneIndex,
+            columnIndex: placement.columnIndex,
+            cards: [...cards.values()],
+          })
+          setPage({ cursor: page.next_cursor || null, hasMore: Boolean(page.next_cursor), offset: cards.size })
+          dispatch('scheduleMoveOptionsRefresh')
+          const details = { cards: rows, boardGeneration: state.boardGeneration, columnRequestGeneration: state.columnRequestGeneration }
+          dispatch('hydrateCardLinkTitles', details)
+          dispatch('hydrateAttachmentCounts', details)
+          dispatch('hydrateChildCounts', details)
+          return true
+        } catch (error) {
+          if (isCurrent()) commit('SET_ERROR', getErrorMessage(error))
+          return false
+        } finally {
+          if (isCurrent()) setPage({ loading: false })
+        }
       },
       async hydrateAttachmentCounts(
         { commit, state },
@@ -1787,6 +1970,7 @@ export function createKanbanStore() {
         }
       },
       async hydrateBoardDocumentNames({ commit, state }, { args } = {}) {
+        if (state.deskPaging) return []
         if (state.show_child_tasks || !state.config?.parent_field) {
           commit('SET_BOARD_DOCUMENT_NAMES', [])
           commit('SET_HIDDEN_BOARD_CHILD_NAMES', [])
@@ -1879,6 +2063,14 @@ export function createKanbanStore() {
           })
           if (state.boardGeneration !== boardGeneration) return false
           const board = response.message
+          if (state.deskPaging) {
+            const { message } = await frappe.call({
+              method: 'dinext_kanban.api.get_personal_grouping',
+              args: { board_name },
+            })
+            if (state.boardGeneration !== boardGeneration) return false
+            board.custom_swimlane_field = message.field
+          }
           const config = normalizeBoardConfig(
             { ...board, name: board_name },
             frappe.get_meta(board.reference_doctype),
@@ -2035,6 +2227,7 @@ export function createKanbanStore() {
           board_name || state.config.board_name || window.cur_list?.board_name
         const ready = await dispatch('ensureBoard', { board_name: targetBoard })
         if (ready === false) return
+        if (state.deskPaging) return dispatch('refreshDeskBoard', { args })
         if (state.config.swimlane_mode && state.config.swimlane_mode !== 'off') {
           await dispatch('refreshSwimlaneBoard', { args })
           return
@@ -2046,6 +2239,7 @@ export function createKanbanStore() {
         await dispatch('topUpInitialColumns', { args })
       },
       async refreshSwimlaneBoard({ commit, dispatch, state }, { args } = {}) {
+        if (state.deskPaging) return dispatch('refreshDeskBoard', { args })
         const sourceArgs = args || window.cur_list?.get_args?.() || {}
         commit('SET_LOADING', true)
         commit('SET_ERROR', '')
@@ -2110,7 +2304,8 @@ export function createKanbanStore() {
           commit('SET_LOADING', false)
         }
       },
-      async fetchCellTotals({ commit, state }, { args } = {}) {
+      async fetchCellTotals({ commit, dispatch, state }, { args } = {}) {
+        if (state.deskPaging) return dispatch('refreshDeskTotals')
         const sourceArgs = args || window.cur_list?.get_args?.() || {}
         const boardGeneration = state.boardGeneration
         commit('BEGIN_COUNT_REQUEST')
@@ -2310,6 +2505,21 @@ export function createKanbanStore() {
 
         commit('SET_LANE_HYDRATION', { laneKey: key, status: 'loading' })
         try {
+          if (state.deskPaging) {
+            const isCurrent = deskPageIsCurrent(state)
+            const columns = state.lanes.find((lane) => lane.key === key)?.columns || []
+            const results = await Promise.all(columns
+              .filter((column) => state.cellTotals[key]?.[column.column_name] > 0)
+              .map((column) => dispatch('loadDeskPage', {
+                columnName: column.column_name,
+                laneKey: key,
+                pageSize: initialColumnCardMinimum,
+              })))
+            if (!isCurrent()) return false
+            const ok = results.every(Boolean)
+            commit('SET_LANE_HYDRATION', { laneKey: key, status: ok ? 'ready' : 'idle' })
+            return ok
+          }
           const fetched = await dispatch('fetchLaneKanban', { laneKey: key, args })
           if (fetched === false) {
             commit('SET_LANE_HYDRATION', { laneKey: key, status: 'idle' })
@@ -2377,6 +2587,9 @@ export function createKanbanStore() {
         const column = lane?.columns?.[columnIndex]
         if (!lane || !column) return
         const laneKey = lane.key
+        if (state.deskPaging) return dispatch('loadDeskPage', {
+          columnName: column.column_name, laneKey, pageSize, reset,
+        })
         const key = getCellPaginationKey(laneKey, column)
         if (reset) {
           commit('SET_CELL_PAGE_STATE', {
@@ -2668,7 +2881,8 @@ export function createKanbanStore() {
           }
         }
       },
-      async fetchColumnTotals({ commit, state }, { args } = {}) {
+      async fetchColumnTotals({ commit, dispatch, state }, { args } = {}) {
+        if (state.deskPaging) return dispatch('refreshDeskTotals')
         const sourceArgs = args || window.cur_list.get_args()
         const boardGeneration = state.boardGeneration
         commit('BEGIN_COUNT_REQUEST')
@@ -2726,6 +2940,7 @@ export function createKanbanStore() {
         const column = state.columns[columnIndex]
         if (!column) return
         const key = getColumnKey(column)
+        if (state.deskPaging) return dispatch('loadDeskPage', { columnName: column.column_name, pageSize })
         const pagination = state.columnPagination[key]
         if (!pagination || pagination.loading || !pagination.hasMore) return
 
@@ -3430,7 +3645,10 @@ export function createKanbanStore() {
           boardGeneration: state.boardGeneration,
         })
         dispatch('hydrateBoardDocumentNames')
-        if (!childScopeId && !swimlanesActive(state)) {
+        if (state.deskPaging) {
+          commit('INVALIDATE_COUNT_RESPONSES')
+          dispatch('refreshDeskTotals')
+        } else if (!childScopeId && !swimlanesActive(state)) {
           dispatch('fetchColumnTotals')
         }
         return true
@@ -4168,6 +4386,9 @@ export function createKanbanStore() {
             && fieldAffectsSwimlaneLayout(state, fieldname)
           ) {
             await dispatch('relocateDeadlineSwimlaneCard', { cardName })
+          } else if (state.deskPaging && fieldAffectsSwimlaneLayout(state, fieldname)) {
+            commit('INVALIDATE_COUNT_RESPONSES')
+            dispatch('refreshDeskTotals')
           }
           if (typeof frappe.model?.clear_doc === 'function') {
             frappe.model.clear_doc(state.config.ref_doctype, cardName)

@@ -956,6 +956,7 @@ async function hydrateDinextKanban(payload) {
   const token = ++hydrationToken
   await store.dispatch("hydrateFromList", payload)
   if (token !== hydrationToken) return
+  if (payload.deskPaging) return
   // Swimlane boards hydrate cells lazily per visible expanded lane.
   if (store.getters.swimlanesEnabled) {
     return

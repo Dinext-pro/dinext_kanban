@@ -467,7 +467,13 @@ function bindStickRoomObserver() {
 }
 
 function onToggle() {
-  store.dispatch('toggleLaneExpanded', { laneKey: props.lane.key })
+  const laneKey = props.lane.key
+  store.dispatch('toggleLaneExpanded', { laneKey })
+  // Reordering lanes by count can leave the observer's visibility stale.
+  // A user explicitly opening this lane needs its cards immediately.
+  if (expanded.value && !isIntersecting.value) {
+    store.dispatch('ensureLaneHydrated', { laneKey })
+  }
 }
 
 function onPointerEnter() {

@@ -3,7 +3,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from dinext_kanban.api import get_move_options, move_card
+from dinext_kanban.api import get_move_options, move_card, move_card_to_cell
 from dinext_kanban.move_policy import BoardContext
 
 
@@ -89,3 +89,69 @@ class TestMovePolicyAPI(FrappeTestCase):
 		names = [f"TODO-{index}" for index in range(60)]
 		with self.assertRaises(frappe.ValidationError):
 			get_move_options(self.board_name, names)
+
+
+class TestKanbanMoveAccess(FrappeTestCase):
+	@classmethod
+	def setUpClass(cls):
+		from dinext_kanban.tests.move_fixtures import make_records
+
+		super().setUpClass()
+		cls.data = frappe._dict(make_records())
+
+	def test_reader_gets_no_dialog_and_cannot_write(self):
+		d = self.data
+		with self.set_user(d.reader):
+			self.assertTrue(frappe.has_permission("Task", "read", doc=d.visible))
+			self.assertFalse(frappe.has_permission("Task", "write", doc=d.visible))
+			frappe.msgprint("Unrelated message")
+			messages = list(frappe.local.message_log)
+			result = get_move_options(d.board, [d.visible, d.hidden])
+			self.assertEqual(frappe.local.message_log, messages)
+			self.assertEqual(set(result), {d.visible})
+			self.assertFalse(result[d.visible]["can_drag"])
+			for direction in result[d.visible]["destinations"].values():
+				self.assertFalse(direction["allowed"])
+				self.assertEqual(direction["reason"], "no_permission")
+				self.assertEqual(direction["actions"], [])
+			before = frappe.db.get_value("Task", d.visible, ["status", "modified"])
+			for move in (move_card, move_card_to_cell):
+				with self.assertRaises(frappe.PermissionError):
+					move(d.board, d.visible, "Working")
+				self.assertEqual(frappe.db.get_value("Task", d.visible, ["status", "modified"]), before)
+			with self.assertRaises(frappe.PermissionError):
+				frappe.get_doc("Task", d.hidden).check_permission("read")
+
+	def test_board_read_is_required_even_for_writable_card(self):
+		d = self.data
+		with self.set_user(d.writer):
+			self.assertTrue(frappe.has_permission("Task", "write", doc=d.visible))
+			with self.assertRaises(frappe.PermissionError):
+				get_move_options(d.private, [d.visible])
+			for move in (move_card, move_card_to_cell):
+				with self.assertRaises(frappe.PermissionError):
+					move(d.private, d.visible, "Working")
+
+	def test_late_read_denial_is_not_a_move_policy(self):
+		d = self.data
+		with self.set_user(d.reader), patch(
+			"dinext_kanban.move_policy.get_card_move_policy", side_effect=frappe.PermissionError
+		):
+			with self.assertRaises(frappe.PermissionError):
+				get_move_options(d.board, [d.visible])
+
+	def test_writer_still_needs_a_valid_transition(self):
+		d = self.data
+		with self.set_user(d.writer):
+			self.assertTrue(get_move_options(d.board, [d.visible])[d.visible]["can_drag"])
+			status = frappe.db.get_value("Task", d.visible, "status")
+			context = BoardContext(d.board)
+			context.workflow = frappe._dict(
+				workflow_state_field="status",
+				states=[frappe._dict(state=status, allow_edit="System Manager")],
+			)
+			with patch("dinext_kanban.api.BoardContext", return_value=context):
+				with self.assertRaises(frappe.ValidationError):
+					move_card(d.board, d.visible, "Working")
+			self.assertEqual(frappe.db.get_value("Task", d.visible, "status"), status)
+			self.assertEqual(move_card(d.board, d.visible, "Working")["status"], "Working")

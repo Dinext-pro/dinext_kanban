@@ -164,11 +164,21 @@ function normalizeBoardDoc(board) {
 }
 
 const DinextKanbanView = class KanbanView extends NativeKanbanView {
-    set_board_perms_and_push_menu_items() {
-        // Perms arrive async after first paint; remount Group By when write is known.
-        return Promise.resolve(super.set_board_perms_and_push_menu_items()).then(() => {
-            this.setup_groupby_control();
-        });
+    async refresh(refresh_header = false) {
+        if (!this.board || !bootstrap || this._useNativeCards) return super.refresh(refresh_header);
+        const args = this.get_args();
+        if (this.no_change?.({ args, grouping: this.getSwimlaneFieldValue() })) return;
+        this._deskPaging = true;
+        this.data ||= [];
+        this.$result.show?.();
+        this.$no_result?.hide?.();
+        this.before_render?.();
+        await this.render();
+        this.after_render?.();
+        this.reset_defaults?.();
+        this.update_url_with_filters?.();
+        this.setup_realtime_updates?.();
+        this.settings?.refresh?.(this);
     }
 
     async setup_defaults() {
@@ -176,14 +186,20 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
         this.page_length = 100;
     }
 
-    get_board() {
-        return frappe.db.get_doc("Kanban Board", this.board_name).then((board) => {
-            // Shallow-copy so JSON.parse of fields does not pollute locals
-            // (Kanban Board.fields is Code/JSON and Form save rejects lists).
-            this.board = { ...board };
-            normalizeBoardDoc(this.board);
-            this.filters = this.board.filters_array;
+    async get_board() {
+        const boardName = this.board_name;
+        const board = await frappe.db.get_doc("Kanban Board", boardName);
+        const { message } = await frappe.call({
+            method: "dinext_kanban.api.get_personal_grouping",
+            args: { board_name: boardName },
         });
+        if (this.board_name !== boardName) return;
+
+        // Keep the shared document in locals intact for the board settings form.
+        this.board = { ...board };
+        this.grouping = message;
+        normalizeBoardDoc(this.board);
+        this.filters = this.board.filters_array;
     }
 
     async set_fields() {
@@ -281,13 +297,6 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
             host: filterSection?.parentNode || filterSelector.parentNode,
             insertBeforeNode: filterSection || filterSelector,
         };
-    }
-
-    canEditBoardSettings() {
-        if (this.board_perms?.write) {
-            return true;
-        }
-        return Boolean(window.__dinextKanbanStore?.getters?.canEditBoard);
     }
 
     setup_minimize_cards_control() {
@@ -415,7 +424,7 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
     }
 
     getSwimlaneFieldValue() {
-        return String(this.board?.custom_swimlane_field || "").trim();
+        return this.grouping?.field ?? "";
     }
 
     getGroupByNoneLabel() {
@@ -430,25 +439,33 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
             return;
         }
         const value = this.getSwimlaneFieldValue();
-        const labels = this._groupby_labels || {};
-        textEl.textContent = value
-            ? (labels[value] || value)
-            : this.getGroupByNoneLabel();
+        const option = this.grouping?.options?.find((row) => row.value === value);
+        textEl.textContent = option?.label || this.getGroupByNoneLabel();
+    }
+
+    resolveGroupByPlacement() {
+        const filter = this.resolveCustomActionsHost();
+        if (filter && window.getComputedStyle(filter.host).display !== "none") return filter;
+        const actions = this.page?.page_actions?.[0];
+        return actions
+            ? { host: actions, insertBeforeNode: actions.querySelector(".standard-actions") }
+            : filter;
+    }
+
+    placeGroupByControl() {
+        const placement = this.resolveGroupByPlacement();
+        const control = this.$groupby_control;
+        if (!placement || !control) return;
+        const { host, insertBeforeNode } = placement;
+        if (control.parentNode !== host || control.nextElementSibling !== insertBeforeNode) {
+            host.insertBefore(control, insertBeforeNode);
+        }
     }
 
     setup_groupby_control() {
-        if (!this.canEditBoardSettings()) {
-            this.remove_groupby_control();
-            return;
-        }
-
-        const placement = this.resolveCustomActionsHost();
-        if (!placement) {
-            return;
-        }
-        const { host, insertBeforeNode } = placement;
-
-        let control = host.querySelector(".dinext-kanban-groupby-control");
+        const placement = this.resolveGroupByPlacement();
+        if (!placement) return;
+        let control = this.$groupby_control || placement.host.querySelector(".dinext-kanban-groupby-control");
         if (!control) {
             control = document.createElement("div");
             control.className = "dinext-kanban-groupby-control";
@@ -476,50 +493,26 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
 
             btnGroup.append(button, menu);
             control.append(btnGroup);
-            host.insertBefore(control, insertBeforeNode);
         }
 
         this.$groupby_control = control;
-        this._groupby_labels = this._groupby_labels || {};
-        this.updateGroupByButtonLabel();
-        this.load_groupby_options();
-    }
-
-    load_groupby_options() {
-        const doctype = this.board?.reference_doctype || this.doctype;
-        const control = this.$groupby_control;
-        if (!doctype || !control) {
-            return;
+        this.placeGroupByControl();
+        const filterHost = this.resolveCustomActionsHost()?.host;
+        if (filterHost && typeof window.ResizeObserver === "function" && this._groupbyHost !== filterHost) {
+            this._groupbyObserver?.disconnect();
+            this._groupbyHost = filterHost;
+            this._groupbyObserver = new window.ResizeObserver(() => {
+                if (this._groupbyFrame != null) return;
+                // Moving the control can resize its host. Wait until observation has finished.
+                this._groupbyFrame = window.requestAnimationFrame(() => {
+                    this._groupbyFrame = null;
+                    this.placeGroupByControl();
+                });
+            });
+            this._groupbyObserver.observe(filterHost);
         }
-
-        const requestToken = Symbol("groupby-options");
-        this._groupby_options_token = requestToken;
-
-        frappe.call({
-            method: "dinext_kanban.api.get_swimlane_field_options",
-            args: {
-                doctype,
-                board_name: this.board_name || this.board?.name || "",
-            },
-            callback: (r) => {
-                if (this._groupby_options_token !== requestToken) {
-                    return;
-                }
-                const rows = r.message || [];
-                this._groupby_labels = {};
-                for (const row of rows) {
-                    const value = typeof row === "string" ? row : row.value;
-                    const label = typeof row === "string"
-                        ? row
-                        : (row.label || row.value);
-                    if (value) {
-                        this._groupby_labels[value] = label;
-                    }
-                }
-                this.render_groupby_menu(rows);
-                this.updateGroupByButtonLabel();
-            },
-        });
+        this.updateGroupByButtonLabel();
+        this.render_groupby_menu(this.grouping?.options || []);
     }
 
     render_groupby_menu(rows) {
@@ -533,11 +526,7 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
         const current = this.getSwimlaneFieldValue();
         const options = [
             { value: "", label: this.getGroupByNoneLabel() },
-            ...rows.map((row) => (
-                typeof row === "string"
-                    ? { value: row, label: row }
-                    : { value: row.value, label: row.label || row.value }
-            )),
+            ...rows,
         ];
 
         for (const option of options) {
@@ -566,42 +555,25 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
         }
 
         const nextValue = String(swimlane_field || "").trim();
-        if (nextValue === this.getSwimlaneFieldValue()) {
-            return;
-        }
+        // Selecting the effective default explicitly must also persist, even "".
+        const grouping = this.grouping;
 
         this._groupby_saving = true;
         const control = this.$groupby_control;
         control?.classList?.add("is-saving");
 
         frappe.call({
-            method: "dinext_kanban.api.set_swimlane_field",
+            method: "dinext_kanban.api.set_personal_grouping",
             args: {
                 board_name: boardName,
                 swimlane_field: nextValue,
             },
             callback: (r) => {
-                const saved = r.message?.custom_swimlane_field ?? nextValue;
-                if (this.board) {
-                    this.board.custom_swimlane_field = saved;
-                }
+                if (this.board_name !== boardName || this.grouping !== grouping) return;
+                grouping.field = r.message.field;
                 this.updateGroupByButtonLabel();
-                this.render_groupby_menu(
-                    Object.entries(this._groupby_labels || {}).map(([value, label]) => ({
-                        value,
-                        label,
-                    })),
-                );
-                const store = window.__dinextKanbanStore;
-                if (store?.dispatch) {
-                    store.dispatch("refreshBoard", {
-                        board_name: boardName,
-                        forceConfig: true,
-                    });
-                }
-            },
-            error: () => {
-                this.updateGroupByButtonLabel();
+                this.render_groupby_menu(grouping.options);
+                this.refresh();
             },
             always: () => {
                 this._groupby_saving = false;
@@ -611,19 +583,25 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
     }
 
     remove_groupby_control() {
+        this._groupbyObserver?.disconnect();
+        if (this._groupbyFrame != null) {
+            window.cancelAnimationFrame(this._groupbyFrame);
+            this._groupbyFrame = null;
+        }
+        this._groupbyObserver = null;
+        this._groupbyHost = null;
         const control = this.$groupby_control
             || document.querySelector(".dinext-kanban-groupby-control");
         control?.remove?.();
         this.$groupby_control = null;
-        this._groupby_labels = null;
-        this._groupby_options_token = null;
     }
 
     render() {
+        if (this._useNativeCards) return this.renderOld();
         const renderToken = Symbol("dinext-kanban-render");
         this.dinext_kanban_render_token = renderToken;
 
-        Promise.resolve()
+        return Promise.resolve()
             .then(() => {
                 if (this.dinext_kanban_render_token !== renderToken) return;
                 if (!bootstrap) {
@@ -640,7 +618,7 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
                 this.remove_minimize_cards_control();
                 this.remove_show_child_tasks_control();
                 this.remove_groupby_control();
-                this.renderOld();
+                return this.restoreNativeCards();
             });
     }
 
@@ -652,18 +630,18 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
 
     async renderBeta() {
         const initialData = {
-            board: this.board,
+            board: { ...this.board, custom_swimlane_field: this.getSwimlaneFieldValue() },
             cards: this.data,
             args: this.get_args(),
             board_perms: this.board_perms || {},
+            ...(this._deskPaging ? { deskPaging: true } : {}),
         };
         const mountNode = this.$result.find("#kanbanapp")[0] || null;
 
         this.setup_page_head_controls();
 
         if (mountNode && window.isDinextKanbanMountedOn?.(mountNode) && window.hydrateDinextKanban) {
-            window.hydrateDinextKanban(initialData);
-            return;
+            return window.hydrateDinextKanban(initialData);
         }
 
         if (mountNode) {
@@ -682,7 +660,7 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
                     message: __("Dinext Kanban failed to load. Using the standard Kanban view."),
                     indicator: "orange",
                 });
-                this.renderOld();
+                return this.restoreNativeCards();
             }
             return;
         }
@@ -703,8 +681,16 @@ const DinextKanbanView = class KanbanView extends NativeKanbanView {
                 message: __("Dinext Kanban failed to load. Using the standard Kanban view."),
                 indicator: "orange",
             });
-            this.renderOld();
+            return this.restoreNativeCards();
         }
+    }
+
+    restoreNativeCards() {
+        if (!this._deskPaging) return this.renderOld();
+        this._deskPaging = false;
+        this._useNativeCards = true;
+        this.last_args = null;
+        return super.refresh();
     }
 
     renderOld() {
