@@ -189,6 +189,16 @@
       </button>
 
       <div class="kanban-card-actions" @dblclick.stop>
+        <CardChecklists
+          v-if="card._checklist?.can_add && !card._checklist.count"
+          :doctype="config.ref_doctype"
+          :name="card.name"
+          :modified="card.modified"
+          :value="card._checklist"
+          :blocked="pending || inlineBusy || !isPanelInteractionActive"
+          :dragging="checklistDragActive"
+          @updated="onChecklistUpdated"
+        />
         <div
           v-if="canMove"
           class="compact-move-menu"
@@ -239,11 +249,23 @@
         />
       </div>
     </div>
+    <CardChecklists
+      v-if="card._checklist?.count"
+      :doctype="config.ref_doctype"
+      :name="card.name"
+      :modified="card.modified"
+      :value="card._checklist"
+      :blocked="pending || inlineBusy || !isPanelInteractionActive"
+      :dragging="checklistDragActive"
+      @progress-hover="clearExpandTimers"
+      @updated="onChecklistUpdated"
+    />
   </article>
 </template>
 
 <script setup>
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import CardChecklists from './CardChecklists.vue'
 import { useStore } from 'vuex'
 import Assignments from '../Assignments.vue'
 import CardExtraInfo from './CardExtraInfo.vue'
@@ -311,6 +333,13 @@ useDismissibleMenu({
   menuRef: moveMenuPanel,
   close: closeMoveMenu,
 })
+
+const checklistDragActive = computed(() => Boolean(store.state.activeDrag || store.state.activeTagDrag))
+
+function onChecklistUpdated({ doctype, name, summary, modified }) {
+  if (doctype !== props.config.ref_doctype) return
+  store.commit('UPDATE_CARD_FIELD', { cardName: name, fieldname: '_checklist', value: summary, modified })
+}
 
 const columns = computed(() => store.state.columns)
 const pending = computed(() => store.getters.isMovePending(props.card.name))

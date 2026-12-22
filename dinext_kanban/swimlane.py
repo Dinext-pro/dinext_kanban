@@ -723,15 +723,20 @@ def _apply_deadline_bucket_to_page(paged, fields, *, doctype, status_field):
 	return paged, out_fields
 
 
-def _page_rows_as_keys_values(paged, fields):
+def _page_rows_as_keys_values(paged, fields, doctype=None):
 	"""Return reportview-like {keys, values, user_info} for avatar/assignee UI."""
 	from frappe.utils import add_user_info
 
+	from dinext_common.checklists.api import summaries
+
+	checklists = summaries(doctype, [row["name"] for row in paged], list_checked=True) if doctype and paged else {}
 	keys = list(fields)
+	if checklists:
+		keys.append("_checklist")
 	values = []
 	user_info = {}
 	for row in paged:
-		values.append([row.get(field) for field in keys])
+		values.append([checklists.get(row.get("name")) if field == "_checklist" else row.get(field) for field in keys])
 		assign_raw = row.get("_assign") or ""
 		if not assign_raw:
 			continue
@@ -785,7 +790,7 @@ def page_for_desk(
 		for row in rows:
 			row["_deadline_bucket"] = classify(row)
 		fields = [*fields, "_deadline_bucket"]
-	return {**_page_rows_as_keys_values(rows, fields), "next_cursor": next_cursor}
+	return {**_page_rows_as_keys_values(rows, fields, doctype), "next_cursor": next_cursor}
 
 
 def get_swimlane_column_page(
@@ -879,7 +884,7 @@ def get_swimlane_column_page(
 	paged, fields = _apply_deadline_bucket_to_page(
 		paged, fields, doctype=doctype, status_field=status_field
 	)
-	return _page_rows_as_keys_values(paged, fields)
+	return _page_rows_as_keys_values(paged, fields, doctype)
 
 
 def get_swimlane_lane_page(
@@ -965,7 +970,7 @@ def get_swimlane_lane_page(
 		paged, fields = _apply_deadline_bucket_to_page(
 			paged, fields, doctype=doctype, status_field=status_field
 		)
-		return _page_rows_as_keys_values(paged, fields)
+		return _page_rows_as_keys_values(paged, fields, doctype)
 
 	if mode == "field":
 		list_filters = list(filters or [])
@@ -1008,7 +1013,7 @@ def get_swimlane_lane_page(
 	paged, fields = _apply_deadline_bucket_to_page(
 		paged, fields, doctype=doctype, status_field=status_field
 	)
-	return _page_rows_as_keys_values(paged, fields)
+	return _page_rows_as_keys_values(paged, fields, doctype)
 
 
 def _clear_table_multiselect(doc, fieldname):

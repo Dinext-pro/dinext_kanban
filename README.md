@@ -666,3 +666,9 @@ flowchart LR
 ## License
 
 The project is licensed under GNU GPL v3. The full text is in [license.txt](license.txt).
+
+## Checklists on cards
+
+Enable the board's document type in Dinext Common **Checklist Settings**. The add icon appears on cards you can edit. Cards with lists show their overall status and completed item count in both card densities.
+
+Hover over the progress row to expand the lists below the card. The panel moves the following cards down. Activate the progress row to pin the panel, and press Escape to dismiss it. Use **All Checklists** to open the standard editor and history. In the panel you can mark, add, edit and delete items if your permissions allow it. Panel edits save immediately.

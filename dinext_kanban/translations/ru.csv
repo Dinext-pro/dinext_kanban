@@ -178,3 +178,21 @@
 "My Board","Моя доска",""
 "Personal Kanban workspace with the My Kanban board for tracking your work visually.","Персональное Kanban-пространство с доской «Мой канбан» для визуального отслеживания работы.",""
 "The grouping has changed. Refresh the board and try again.","Группировка изменилась. Обновите доску и повторите попытку.",""
+Checklists,Чек-листы
+Checklist Item,Пункт чек-листа
+Add Checklist,Добавить чек-лист
+Add Checklist Item,Добавить пункт
+Edit Checklist Item,Редактировать пункт
+Delete Checklist Item,Удалить пункт
+Delete this checklist item?,Удалить этот пункт?
+All Checklists,Все чек-листы
+No Checklist Items,В чек-листе пока нет пунктов
+Checklists could not be loaded.,Не удалось загрузить чек-листы.
+Loading Checklists…,Загрузка чек-листов…
+Checklist changes could not be saved. Try again.,Не удалось сохранить изменения чек-листа. Повторите попытку.
+"Checklists: {0}, {1} completed",Чек-листы · {0} · выполнено {1}
+Not Started,Не начат,Checklist
+In Progress,В работе,Checklist
+Completed,Выполнен,Checklist
+{0}/{1},{0}/{1},Checklist
+{0} · {1},{0} · {1},Checklist

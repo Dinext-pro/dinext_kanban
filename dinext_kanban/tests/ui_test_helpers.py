@@ -26,6 +26,7 @@ def seed():
 	for key in ("reader", "writer"):
 		frappe.share.add_docshare("Project", project.name, user=data[key], notify=0)
 	seed_paging(project.name, data)
+	data["checklists"] = seed_checklists(project.name, data)
 	data["workspace_navigation"] = seed_workspace_navigation(data)
 	path = Path(os.environ["KANBAN_TEST_FIXTURE"])
 	with path.open("x", encoding="utf-8") as fixture:
@@ -56,3 +57,34 @@ def seed_paging(project, data):
 		for name in tasks:
 			frappe.share.add_docshare("Task", name, user=data[key], write=int(key == "writer"), notify=0)
 	data.update(paged=board, paged_tasks=tasks)
+
+
+def seed_checklists(project, data):
+	from dinext_common.checklists import api, schema
+
+	settings = frappe.get_single(schema.SETTINGS)
+	if "Task" not in schema.enabled_types():
+		settings.append("enabled_doctypes", {"reference_doctype": "Task"})
+		settings.save()
+	label = data["prefix"] + " checklists"
+	board = frappe.get_doc({
+		"doctype": "Kanban Board", "kanban_board_name": label, "reference_doctype": "Task",
+		"field_name": "status", "columns": [{"column_name": "Open"}],
+		"fields": '["subject"]', "filters": json.dumps([["Task", "subject", "like", label + "%"]]),
+	}).insert()
+	for actor in ("reader", "writer"):
+		frappe.share.add_docshare("Kanban Board", board.name, user=data[actor], notify=0)
+	names = []
+	for order in ("second", "first"):
+		task = frappe.get_doc({"doctype": "Task", "subject": f"{label} {order}", "project": project}).insert()
+		for actor in ("reader", "writer"):
+			frappe.share.add_docshare("Task", task.name, user=data[actor], write=int(actor == "writer"), notify=0)
+		names.append(task.name)
+	draft = api.prepare_list("Task", names[1], "Release")
+	api.save("Task", names[1], str(frappe.db.get_value("Task", names[1], "modified")), {
+		"lists": [draft["list"]], "items": [
+			{"checklist_key": draft["list"]["checklist_key"], "subject": "Collect files", "completed": 1},
+			{"checklist_key": draft["list"]["checklist_key"], "subject": "Sign acceptance", "completed": 0},
+		],
+	})
+	return {"name": board.name, "first": names[1], "second": names[0]}
