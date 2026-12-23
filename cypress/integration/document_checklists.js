@@ -18,7 +18,13 @@ describe('Kanban document checklists', () => {
     cy.window().should(win => expect(win.__dinextKanbanViewInstalled, 'Kanban view loaded').to.eq(true))
     card(board.first).should('be.visible')
   }
-  const closeModal = () => cy.get('.modal:visible .btn-modal-close').last().click()
+  const closeModal = () => {
+    cy.get('.modal:visible').last().should($modal => {
+      const modal = $modal[0]
+      expect(modal.ownerDocument.defaultView.cur_dialog?.$wrapper?.[0]).to.equal(modal)
+    }).find('.btn-modal-close').click()
+    cy.get('.modal:visible .btn-modal-close').should('not.exist')
+  }
   before(() => { board = fixture.checklists })
 
   it('shows the status and progress in both card densities', () => {
