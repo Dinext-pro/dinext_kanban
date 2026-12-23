@@ -110,19 +110,44 @@
                       <svg class="icon icon-xs" aria-hidden="true"><use href="#icon-delete" /></svg>
                     </button>
                   </div>
-                  <button
-                    v-if="canChange('subject')"
-                    type="button"
-                    class="btn btn-link btn-xs"
-                    :disabled="busy || blocked"
-                    @click="editItem(null, list.checklist_key)"
-                  >{{ __('Add Checklist Item') }}</button>
+                  <div v-if="canAddItems" class="kanban-checklists-actions">
+                    <button
+                      type="button"
+                      class="card-action-button"
+                      :aria-label="__('Add Checklist Item')"
+                      :title="__('Add Checklist Item')"
+                      :disabled="busy || blocked"
+                      @click="editItem(null, list.checklist_key)"
+                    >
+                      <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-add" /></svg>
+                    </button>
+                    <button
+                      v-if="list.checklist_key === editorActionListKey"
+                      type="button"
+                      class="card-action-button"
+                      :aria-label="__('All Checklists')"
+                      :title="__('All Checklists')"
+                      :disabled="busy || blocked"
+                      @click="fullEditor"
+                    >
+                      <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-list-alt" /></svg>
+                    </button>
+                  </div>
                   <p v-else-if="!itemsFor(list.checklist_key).length" class="text-muted">{{ __('No Checklist Items') }}</p>
                 </div>
               </section>
-              <button type="button" class="btn btn-link btn-xs" :disabled="busy || blocked" @click="fullEditor">
-                {{ __('All Checklists') }}
-              </button>
+              <div v-if="!editorActionListKey" class="kanban-checklists-actions">
+                <button
+                  type="button"
+                  class="card-action-button"
+                  :aria-label="__('All Checklists')"
+                  :title="__('All Checklists')"
+                  :disabled="busy || blocked"
+                  @click="fullEditor"
+                >
+                  <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-list-alt" /></svg>
+                </button>
+              </div>
             </template>
           </section>
         </div>
@@ -163,6 +188,11 @@ let opening, closing, generation = 0, request = 0
 const summary = computed(() => optimistic.value || details.value?.summary || props.value)
 const canChange = key => details.value?.summary.can_edit
   && details.value.fields.some(field => field.fieldname === key && !field.read_only)
+const canAddItems = computed(() => canChange('subject'))
+const editorActionListKey = computed(() => {
+  if (!canAddItems.value) return null
+  return details.value.lists.findLast(list => expanded.value.has(list.checklist_key))?.checklist_key
+})
 const canEditItems = computed(() => details.value?.summary.can_edit
   && details.value.fields.some(field => !field.read_only && field.fieldtype !== 'Section Break'
     && field.fieldtype !== 'Column Break'))
@@ -454,7 +484,8 @@ onBeforeUnmount(() => {
   padding: 0;
 }
 
-.kanban-checklists-bar {
+.kanban-checklists-bar,
+.kanban-checklists-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;

@@ -154,6 +154,21 @@ describe('Kanban checklist controls', () => {
     expect(panel(wrapper).text()).not.toContain('Send access')
     await wrapper.findAll('.kanban-checklists-heading')[1].trigger('click')
     expect(panel(wrapper).text()).toContain('Send access')
+    const addItem = 'button[aria-label="Add Checklist Item"]'
+    const fullEditor = 'button[aria-label="All Checklists"]'
+    const [firstList, secondList] = panel(wrapper).findAll('.kanban-checklists-list')
+    expect(firstList.find(addItem).exists()).toBe(true)
+    expect(firstList.find(fullEditor).exists()).toBe(false)
+    expect(secondList.get(addItem).element.parentElement).toBe(secondList.get(fullEditor).element.parentElement)
+    await secondList.get(addItem).trigger('click')
+    await flushPromises()
+    await api.itemDialog.mock.calls[0][2]({ subject: 'Grant access' })
+    expect(api.save.mock.calls[0][2].items.at(-1)).toMatchObject({
+      checklist_key: 'access', subject: 'Grant access',
+    })
+    for (const heading of wrapper.findAll('.kanban-checklists-heading')) await heading.trigger('click')
+    expect(panel(wrapper).find(addItem).exists()).toBe(false)
+    expect(panel(wrapper).findAll(fullEditor)).toHaveLength(1)
   })
 
   it('saves a completion immediately and emits the accepted version', async () => {
@@ -199,6 +214,10 @@ describe('Kanban checklist controls', () => {
     expect(wrapper.find('.kanban-checklists-add').exists()).toBe(false)
     expect(panel(wrapper).get('input').element.disabled).toBe(true)
     expect(panel(wrapper).find('button[aria-label="Edit Checklist Item"]').exists()).toBe(false)
+    expect(panel(wrapper).find('button[aria-label="Add Checklist Item"]').exists()).toBe(false)
+    await panel(wrapper).get('button[aria-label="All Checklists"]').trigger('click')
+    await flushPromises()
+    expect(api.openEditor).toHaveBeenCalledOnce()
   })
 
   it('uses the same editor for row text and metadata', async () => {

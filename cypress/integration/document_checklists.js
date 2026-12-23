@@ -6,6 +6,7 @@ describe('Kanban document checklists', () => {
   const card = name => cy.get(`[data-card-name="${name}"]:visible`)
   const progress = () => card(board.first).find('.kanban-checklists-progress')
   const panel = () => card(board.first).find('.kanban-checklists-panel')
+  const action = label => cy.window().then(win => panel().find(`button[aria-label=${JSON.stringify(win.__(label))}]`))
   const open = role => {
     if (fixture.sessions?.[role]) {
       cy.clearAllCookies()
@@ -39,6 +40,39 @@ describe('Kanban document checklists', () => {
     panel().should('be.visible')
   })
 
+  it('shows the add-item and full-editor icons side by side and opens both dialogs', () => {
+    open('writer')
+    progress().click()
+    const verifyRow = () => panel().find('.kanban-checklists-actions').should($row => {
+      const [add, editor] = $row.find('button').get()
+      expect($row.find('button')).to.have.length(2)
+      expect($row.text().trim()).to.equal('')
+      expect(add.querySelector('use').getAttribute('href')).to.equal('#icon-add')
+      expect(editor.querySelector('use').getAttribute('href')).to.equal('#icon-list-alt')
+      for (const button of [add, editor]) {
+        expect(button.getAttribute('title')).to.be.a('string').and.not.be.empty
+        expect(button.getAttribute('aria-label')).to.equal(button.getAttribute('title'))
+      }
+      const addBounds = add.getBoundingClientRect()
+      const editorBounds = editor.getBoundingClientRect()
+      expect(addBounds.width).to.be.greaterThan(0)
+      expect(editorBounds.width).to.be.greaterThan(0)
+      expect(Math.abs(addBounds.top - editorBounds.top)).to.be.lessThan(1)
+      expect(addBounds.right).to.be.at.most(editorBounds.left)
+    })
+
+    cy.window().then(win => win.frappe.ui.set_theme('light'))
+    verifyRow()
+    cy.window().then(win => win.frappe.ui.set_theme('dark'))
+    cy.viewport(390, 844)
+    verifyRow()
+    action('Add Checklist Item').click()
+    cy.get('.modal:visible textarea[data-fieldname="subject"]').should('be.visible')
+    closeModal()
+    action('All Checklists').click()
+    cy.get('.modal:visible .dinext-checklist-editor').should('be.visible')
+  })
+
   it('can add a named checklist from the icon on the card', () => {
     open('writer')
     card(board.second).find('button[aria-label="Add Checklist"]').click()
@@ -63,8 +97,12 @@ describe('Kanban document checklists', () => {
     cy.get('.modal:visible .msgprint').should('not.exist')
     progress().click()
     panel().find('input[type=checkbox]').first().should('be.disabled')
-    card(board.first).find('button[aria-label="Add Checklist"]').should('not.exist')
-    cy.window().then(win => panel().contains('button', win.__('All Checklists')).click())
+    cy.window().then(win => {
+      const addListLabel = JSON.stringify(win.__('Add Checklist'))
+      const addItemLabel = JSON.stringify(win.__('Add Checklist Item'))
+      card(board.first).find(`button[aria-label=${addListLabel}], button[aria-label=${addItemLabel}]`).should('not.exist')
+    })
+    action('All Checklists').click()
     cy.get('.modal:visible .dinext-checklist-editor').should('be.visible')
     closeModal()
   })
@@ -75,7 +113,7 @@ describe('Kanban document checklists', () => {
     cy.get('html').should('have.attr', 'data-theme', 'dark')
     progress().focus().type('{enter}')
     panel().should('be.visible')
-    panel().contains('button', 'All Checklists').focus().type('{esc}')
+    action('All Checklists').focus().type('{esc}')
     panel().should('not.exist')
     progress().should('be.focused')
   })
