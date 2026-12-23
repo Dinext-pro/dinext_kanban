@@ -621,7 +621,7 @@ progress::-moz-progress-bar {
   align-items: center;
   gap: var(--margin-xs);
   margin-bottom: 0;
-  padding-block: var(--padding-xs);
+  padding-block: calc(var(--padding-xs) / 2);
   padding-inline-start: var(--padding-xs);
   font-weight: normal;
 }

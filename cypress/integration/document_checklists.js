@@ -80,16 +80,29 @@ describe('Kanban document checklists', () => {
         expect(win.getComputedStyle(icon).stroke).to.equal(textColor)
       }
     })
+    const verifyItemSpacing = () => panel().find('.kanban-checklists-item').should($rows => {
+      expect($rows).to.have.length(2)
+      for (const row of $rows) {
+        const win = row.ownerDocument.defaultView
+        const panelPadding = win.getComputedStyle(row.closest('.kanban-checklists-panel')).paddingBlockStart
+        expect(parseFloat(win.getComputedStyle(row).paddingBlockStart)).to.be.lessThan(parseFloat(panelPadding))
+        for (const button of row.querySelectorAll('button')) {
+          expect(button.getBoundingClientRect().height).to.be.at.least(32)
+        }
+      }
+    })
 
     cy.window().then(win => win.frappe.ui.set_theme('light'))
     cy.get('html').should('have.attr', 'data-theme', 'light')
     verifyRow()
     verifyStatusIcons()
+    verifyItemSpacing()
     cy.window().then(win => win.frappe.ui.set_theme('dark'))
     cy.get('html').should('have.attr', 'data-theme', 'dark')
     cy.viewport(390, 844)
     verifyRow()
     verifyStatusIcons()
+    verifyItemSpacing()
     action('Add Checklist Item').click()
     cy.get('.modal:visible textarea[data-fieldname="subject"]').should('be.visible')
     closeModal()
