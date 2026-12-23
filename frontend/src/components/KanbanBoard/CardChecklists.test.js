@@ -120,11 +120,19 @@ describe('Kanban checklist controls', () => {
     await reveal(wrapper)
     await wrapper.get('.kanban-checklists').trigger('pointerleave')
     await vi.advanceTimersByTimeAsync(1000)
-    trigger(wrapper).element.focus()
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-    await flushPromises()
-    expect(panel(wrapper).exists()).toBe(false)
-    expect(document.activeElement).toBe(trigger(wrapper).element)
+    const deskShortcut = vi.fn(() => document.activeElement.blur())
+    window.addEventListener('keydown', deskShortcut)
+    try {
+      const checkbox = panel(wrapper).get('input').element
+      checkbox.focus()
+      checkbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      await flushPromises()
+      expect(panel(wrapper).exists()).toBe(false)
+      expect(document.activeElement).toBe(trigger(wrapper).element)
+      expect(deskShortcut).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', deskShortcut)
+    }
   })
 
   it('blocks hover during drag and opens again after drag ends', async () => {

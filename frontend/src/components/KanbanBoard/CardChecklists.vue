@@ -294,9 +294,12 @@ function toggle() {
 
 function escape(event) {
   if (event.key !== 'Escape' || !open.value || event.defaultPrevented || document.querySelector('.modal.show')) return
-  if (!root.value?.contains(document.activeElement) && !root.value?.matches(':hover')) return
+  const hasFocus = root.value?.contains(document.activeElement)
+  if (!hasFocus && !root.value?.matches(':hover')) return
   event.preventDefault()
-  close(root.value?.contains(document.activeElement))
+  // Desk's global Escape shortcut blurs the active element.
+  event.stopPropagation()
+  close(hasFocus)
 }
 
 function publish(result) {
