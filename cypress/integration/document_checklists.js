@@ -13,9 +13,8 @@ describe('Kanban document checklists', () => {
     } else {
       cy.login(fixture[role], fixture.password)
     }
-    cy.visit('/app/dinext?_lang=en')
+    cy.visit((board.route || '/app/task/view/kanban/') + encodeURIComponent(board.name) + '?_lang=en')
     cy.window().should(win => expect(win.__dinextKanbanViewInstalled, 'Kanban view loaded').to.eq(true))
-    cy.window().then(win => win.frappe.set_route('List', board.doctype || 'Task', 'Kanban', board.name))
     card(board.first).should('be.visible')
   }
   const closeModal = () => cy.get('.modal:visible .modal-header .close').last().click()
@@ -61,6 +60,7 @@ describe('Kanban document checklists', () => {
 
   it('shows saved checklists to a reader and hides editing actions', () => {
     open('reader')
+    cy.get('.modal:visible .msgprint').should('not.exist')
     progress().click()
     panel().find('input[type=checkbox]').first().should('be.disabled')
     card(board.first).find('button[aria-label="Add Checklist"]').should('not.exist')
