@@ -63,14 +63,27 @@ describe('Kanban document checklists', () => {
       expect(Math.abs(addBounds.top - editorBounds.top)).to.be.lessThan(1)
       expect(addBounds.right).to.be.at.most(editorBounds.left)
     })
+    const verifyStatusIcons = () => progress().find('svg').should($icons => {
+      const icons = $icons.toArray()
+      expect(icons.map(icon => icon.querySelector('use').getAttribute('href')))
+        .to.deep.equal(['#icon-clipboard', '#icon-down'])
+      const win = icons[0].ownerDocument.defaultView
+      const textColor = win.getComputedStyle(icons[0].parentElement).color
+      for (const icon of icons) {
+        expect(icon.getBBox().width).to.be.greaterThan(0)
+        expect(win.getComputedStyle(icon).stroke).to.equal(textColor)
+      }
+    })
 
     cy.window().then(win => win.frappe.ui.set_theme('light'))
     cy.get('html').should('have.attr', 'data-theme', 'light')
     verifyRow()
+    verifyStatusIcons()
     cy.window().then(win => win.frappe.ui.set_theme('dark'))
     cy.get('html').should('have.attr', 'data-theme', 'dark')
     cy.viewport(390, 844)
     verifyRow()
+    verifyStatusIcons()
     action('Add Checklist Item').click()
     cy.get('.modal:visible textarea[data-fieldname="subject"]').should('be.visible')
     closeModal()

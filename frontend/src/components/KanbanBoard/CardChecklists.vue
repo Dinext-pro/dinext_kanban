@@ -24,7 +24,7 @@
         @pointerleave="cancelOpening"
         @click="toggle"
       >
-        <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-list-alt" /></svg>
+        <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-clipboard" /></svg>
         <span>{{ statusText(summary.status) }}</span>
         <progress aria-hidden="true" :max="summary.total || 1" :value="summary.done" :data-status="summary.status" />
         <span>{{ countText(summary) }}</span>
@@ -492,7 +492,8 @@ onBeforeUnmount(() => {
   gap: var(--margin-xs);
 }
 
-.kanban-checklists-actions .icon {
+.kanban-checklists-actions .icon,
+.kanban-checklists-progress .icon {
   --icon-stroke: var(--text-color);
 }
 
