@@ -66,7 +66,7 @@ def seed_checklists(project, data):
 	if "Task" not in schema.enabled_types():
 		settings.append("enabled_doctypes", {"reference_doctype": "Task"})
 		settings.save()
-	label = data["prefix"] + " checklists"
+	label = "Checklists " + data["prefix"]
 	board = frappe.get_doc({
 		"doctype": "Kanban Board", "kanban_board_name": label, "reference_doctype": "Task",
 		"field_name": "status", "columns": [{"column_name": "Open"}],

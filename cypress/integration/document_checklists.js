@@ -17,7 +17,7 @@ describe('Kanban document checklists', () => {
     cy.window().should(win => expect(win.__dinextKanbanViewInstalled, 'Kanban view loaded').to.eq(true))
     card(board.first).should('be.visible')
   }
-  const closeModal = () => cy.get('.modal:visible .modal-header .close').last().click()
+  const closeModal = () => cy.get('.modal:visible .btn-modal-close').last().click()
   before(() => { board = fixture.checklists })
 
   it('shows the status and progress in both card densities', () => {
@@ -64,7 +64,7 @@ describe('Kanban document checklists', () => {
     progress().click()
     panel().find('input[type=checkbox]').first().should('be.disabled')
     card(board.first).find('button[aria-label="Add Checklist"]').should('not.exist')
-    panel().contains('button', 'All Checklists').click()
+    cy.window().then(win => panel().contains('button', win.__('All Checklists')).click())
     cy.get('.modal:visible .dinext-checklist-editor').should('be.visible')
     closeModal()
   })
