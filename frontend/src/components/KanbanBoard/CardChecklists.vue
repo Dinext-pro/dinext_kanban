@@ -130,7 +130,7 @@
                       :disabled="busy || blocked"
                       @click="fullEditor"
                     >
-                      <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-list-alt" /></svg>
+                      <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-list" /></svg>
                     </button>
                   </div>
                   <p v-else-if="!itemsFor(list.checklist_key).length" class="text-muted">{{ __('No Checklist Items') }}</p>
@@ -145,7 +145,7 @@
                   :disabled="busy || blocked"
                   @click="fullEditor"
                 >
-                  <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-list-alt" /></svg>
+                  <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-list" /></svg>
                 </button>
               </div>
             </template>
@@ -490,6 +490,10 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: flex-end;
   gap: var(--margin-xs);
+}
+
+.kanban-checklists-actions .icon {
+  --icon-stroke: var(--text-color);
 }
 
 .kanban-checklists-progress,

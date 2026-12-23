@@ -48,10 +48,13 @@ describe('Kanban document checklists', () => {
       expect($row.find('button')).to.have.length(2)
       expect($row.text().trim()).to.equal('')
       expect(add.querySelector('use').getAttribute('href')).to.equal('#icon-add')
-      expect(editor.querySelector('use').getAttribute('href')).to.equal('#icon-list-alt')
+      expect(editor.querySelector('use').getAttribute('href')).to.equal('#icon-list')
       for (const button of [add, editor]) {
         expect(button.getAttribute('title')).to.be.a('string').and.not.be.empty
         expect(button.getAttribute('aria-label')).to.equal(button.getAttribute('title'))
+        const icon = button.querySelector('svg')
+        expect(icon.getBBox().width).to.be.greaterThan(0)
+        expect(icon.getBBox().height).to.be.greaterThan(0)
       }
       const addBounds = add.getBoundingClientRect()
       const editorBounds = editor.getBoundingClientRect()
@@ -62,8 +65,10 @@ describe('Kanban document checklists', () => {
     })
 
     cy.window().then(win => win.frappe.ui.set_theme('light'))
+    cy.get('html').should('have.attr', 'data-theme', 'light')
     verifyRow()
     cy.window().then(win => win.frappe.ui.set_theme('dark'))
+    cy.get('html').should('have.attr', 'data-theme', 'dark')
     cy.viewport(390, 844)
     verifyRow()
     action('Add Checklist Item').click()
