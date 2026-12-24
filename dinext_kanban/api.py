@@ -837,7 +837,7 @@ def get_column_page(
 	paged, fields = _apply_deadline_bucket_to_page(
 		paged, fields, doctype=doctype, status_field=status_field
 	)
-	return _page_rows_as_keys_values(paged, fields)
+	return _page_rows_as_keys_values(paged, fields, doctype)
 
 
 @frappe.whitelist()

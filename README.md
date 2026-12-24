@@ -666,3 +666,11 @@ flowchart LR
 ## License
 
 The project is licensed under GNU GPL v3. The full text is in [license.txt](license.txt).
+
+## Checklists on cards
+
+Enable the board's document type in **Checklist Settings** in [Dinext Common](https://github.com/Dinext-pro/dinext-common). Use the **Add Checklist** icon on an editable card to create a named list or copy items from a template. In both card densities, cards with lists show their overall status, progress and completed item count.
+
+Hover over the progress row to expand the lists below the card. The panel moves the following cards down. Activate the progress row with the mouse or keyboard to pin the panel, and press Escape to close it. The **Add Checklist Item** and **All Checklists** icons share an action row when adding an item is available. **All Checklists** opens the shared editor and history.
+
+Mark, add, edit or delete items in the panel when your permissions allow it. These actions save immediately. In the full editor, changes are applied when you save. In read-only mode, existing lists and progress can be viewed, the checkboxes are disabled and edit actions are hidden.
