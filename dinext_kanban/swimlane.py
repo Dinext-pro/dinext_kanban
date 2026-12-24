@@ -727,9 +727,15 @@ def _page_rows_as_keys_values(paged, fields, doctype=None):
 	"""Return reportview-like {keys, values, user_info} for avatar/assignee UI."""
 	from frappe.utils import add_user_info
 
-	from dinext_common.checklists.api import summaries
-
-	checklists = summaries(doctype, [row["name"] for row in paged], list_checked=True) if doctype and paged else {}
+	checklists = {}
+	if doctype and paged:
+		try:
+			from dinext_common.checklists.api import summaries
+		except ModuleNotFoundError as error:
+			if error.name != "dinext_common.checklists":
+				raise
+		else:
+			checklists = summaries(doctype, [row["name"] for row in paged], list_checked=True)
 	keys = list(fields)
 	if checklists:
 		keys.append("_checklist")
